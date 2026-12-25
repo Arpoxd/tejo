@@ -20,6 +20,8 @@
   #end { padding: 16px 28px; border-radius: 12px; background: #b91c1c; color: #fff; font-weight: 700; }
   #pick { display: flex; flex-direction: column; gap: 16px; width: min(78vw, 300px); }
   #pick button { padding: 22px; border-radius: 12px; background: #22c55e; color: #0b2a16; font-size: 22px; font-weight: 800; }
+  #back { padding: 14px 22px; border-radius: 12px; background: #eef1f4; color: #1b1f24; font-weight: 700; }
+  main.back > :is(.meter, #help) { display: none; }
   main.picking > :not(#pick, #enable) { display: none; }
   #sensors { padding: 10px 16px; text-align: center; font-size: 15px; background: #262c33; }
   #sensors.warn { background: #78350f; }
@@ -47,6 +49,7 @@
     <button value="single">Single player</button>
     <button value="turns">Por turnos</button>
   </div>
+  <button id="back" hidden>Elegir otro modo</button>
   <button id="throw" disabled>Mantené y tirá</button>
   <div class="meter">
     <div class="label"><span>Fuerza</span><span id="powerText">–</span></div>
@@ -87,7 +90,7 @@ const MAX_AIM = 14;       // grados de tiro como máximo
 const FALLBACK_MS = 1500; // respaldo: tiempo apretado para fuerza 100%
 
 let connected = false;
-let turn = {};            // último aviso de turno del host: { text, disc, canThrow, flying, canEnd, canPick }
+let turn = {};            // último aviso de turno del host: { text, disc, canThrow, flying, canEnd, canPick, canBack }
 let sensors = 'unknown';  // unknown | on | off
 let hold = null;          // medición en curso: { t0, peak, yaw, lastT, alpha0, alpha, motion, orientation }
 const MAX_SAMPLES = 3000; // unos 50 s a 60 Hz
@@ -111,6 +114,9 @@ function renderTurn() {
   const canPick = connected && !!turn.canPick;
   $('pick').hidden = !canPick;
   document.querySelector('main').classList.toggle('picking', canPick);
+  const canBack = connected && !!turn.canBack;
+  $('back').hidden = !canBack;
+  document.querySelector('main').classList.toggle('back', canBack);
   $('away').hidden = !connected || !turn.canEnd;
   $('awayText').textContent = turn.text;
   if (!canThrow) release(true); // perdió el turno con el botón apretado
@@ -259,7 +265,8 @@ $('throw').addEventListener('pointercancel', () => release(true));
 $('throw').addEventListener('contextmenu', (e) => e.preventDefault());
 
 for (const b of document.querySelectorAll('#pick button')) b.onclick = () => net.send({ type: 'msg', data: { type: 'mode', mode: b.value } });
-$('end').onclick = () => net.send({ type: 'msg', data: { type: 'end' } });
+// El host sabe si es "Terminar partida" o "Elegir otro modo": los dos vuelven a la selección.
+$('end').onclick = $('back').onclick = () => net.send({ type: 'msg', data: { type: 'end' } });
 
 // ---- Conexión ----
 

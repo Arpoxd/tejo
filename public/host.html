@@ -28,6 +28,12 @@
   #turn .dot { width: 30px; height: 30px; }
   #points { display: flex; align-items: center; gap: 10px; font-size: 20px; font-weight: 600; }
   #points strong { font-size: 40px; line-height: 1; margin: 0 8px; font-variant-numeric: tabular-nums; }
+  #end { align-self: flex-start; background: #b91c1c; color: #fff; }
+  dialog { max-width: 420px; padding: 24px; border: 0; border-radius: 12px; background: #eef1f4; color: #1b1f24; }
+  dialog::backdrop { background: #000a; }
+  dialog p { margin: 8px 0 20px; }
+  dialog form { display: flex; gap: 10px; }
+  dialog [value=change] { background: #b91c1c; color: #fff; }
   #tejos li { display: flex; align-items: center; gap: 6px; }
   #tejos .name { width: 7em; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
   #tejos .dot { width: 22px; height: 22px; }
@@ -66,6 +72,7 @@
     <label><input type="radio" name="mode" value="turns" autocomplete="off">Por turnos</label>
   </fieldset>
   <div id="turn" role="status"><span class="dot"></span><span class="text"></span></div>
+  <button id="end" hidden>Terminar partida</button>
   <div class="join">
     <img id="qr" alt="Código QR para unirse a la sala">
     <div>
@@ -99,6 +106,14 @@
   </details>
 </div>
 <div id="toasts"></div>
+<dialog id="confirm" aria-labelledby="confirm-title">
+  <strong id="confirm-title"></strong>
+  <p>Se borran los tejos y el puntaje del juego en curso.</p>
+  <form method="dialog">
+    <button value="" autofocus>Seguir jugando</button>
+    <button value="change">Cambiar de modo</button>
+  </form>
+</dialog>
 <script src="net.js"></script>
 <script>
 const $ = (id) => document.getElementById(id);
@@ -120,6 +135,7 @@ const ctx = $('canvas').getContext('2d');
 let room = sessionStorage.getItem('host-room'); // se recupera la sala si se recarga la página
 const players = []; // { id, name, color, online }, por orden de llegada. Quien se va queda, para recuperar su lugar si vuelve.
 let mode = null;    // 'single' o 'turns'; null mientras no se elige
+let solo;           // en single player, el que tira: no cambia hasta la partida siguiente
 let match;          // juego por turnos: { duel: [jugador, jugador], score: [0, 0], thrower: índice de quien tira el amarillo }
 let target, missed; // el amarillo en juego, y dónde cayó el último intento fuera de zona
 let landed, flying; // tejos en la pista y el que está en el aire (uno por vez)
@@ -150,6 +166,7 @@ const net = connect({
       net.send({ type: 'msg', to: p.id, data: { type: 'welcome', name: p.name, color: p.color } });
       toast(`Se conectó ${p.name}`);
       if (mode === 'turns' && !match) startMatch();
+      if (mode === 'single' && !solo) solo = p;
       update();
     } else if (msg.type === 'guest-leave') {
       const p = players.find((q) => q.id === msg.id);
@@ -162,11 +179,11 @@ const net = connect({
       const angle = Math.min(0.4, Math.max(-0.4, Number(msg.data.angle) || 0));
       if (throwTejo(msg.from, power, angle)) showDebug(msg.from, power, angle, msg.data.debug);
     } else if (msg.type === 'msg' && msg.data?.type === 'end') {
-      // "Terminar partida": solo mientras falta el otro jugador. Se corta el juego, sin ganador.
-      const p = match?.duel.find((q) => q.id === msg.from);
-      if (!p || !paused()) return;
-      toast(`${p.name} terminó el juego`, 'leave');
-      setMode(null);
+      // "Terminar partida" o "Elegir otro modo": vale solo si ese celular tiene el botón a la vista.
+      const p = players.find((q) => q.id === msg.from);
+      const { canEnd, canBack } = p ? turnInfo(p) : {};
+      if (canEnd) toast(`${p.name} terminó el juego`, 'leave');
+      if (canEnd || canBack) setMode(null);
     } else if (msg.type === 'msg' && msg.data?.type === 'mode') {
       if (!mode && msg.from === firstOnline()?.id && ['single', 'turns'].includes(msg.data.mode)) setMode(msg.data.mode);
     }
@@ -189,6 +206,7 @@ function startMatch() {
 function newRound() {
   landed = [];
   flying = missed = target = null;
+  if (mode === 'single' && !solo?.online) solo = firstOnline();
   if (mode === 'single') target = {
     x: LANE.x0 + TARGET_R + Math.random() * (LANE.x1 - LANE.x0 - 2 * TARGET_R),
     y: LANE.y0 + TARGET_R + Math.random() * (ZONE_Y - LANE.y0 - 2 * TARGET_R),
@@ -198,10 +216,10 @@ function newRound() {
 
 // ---- Turnos ----
 
-// El primer celular conectado: elige el modo y es el que tira en single player.
+// El primer celular conectado: elige el modo.
 const firstOnline = () => players.find((p) => p.online);
-// Quiénes juegan: el primero conectado, o los dos del juego por turnos. El resto mira.
-const contenders = () => (mode === 'single' ? players.filter((p) => p.online).slice(0, 1) : match?.duel || []);
+// Quiénes juegan: el de single player, o los dos del juego por turnos. El resto mira.
+const contenders = () => (mode === 'single' ? (solo ? [solo] : []) : match?.duel || []);
 // En single los 8 tejos son de la partida; por turnos, cada jugador tiene los suyos.
 const thrownBy = (p) => [...landed, ...(flying && !flying.yellow ? [flying] : [])].filter((t) => mode === 'single' || t.id === p.id).length;
 
@@ -220,8 +238,11 @@ function matchOver() {
   return a + b === ROUNDS || (STOP_WHEN_DECIDED && Math.max(a, b) > ROUNDS / 2);
 }
 
-// Por turnos, si falta uno de los dos el juego espera a que vuelva.
-const paused = () => !!match && !flying && !matchOver() && match.duel.some((p) => !p.online);
+const gameOver = () => (mode === 'single' ? roundOver() : !!match && matchOver());
+// Si falta uno de los que juegan, el juego espera a que vuelva.
+const paused = () => !flying && !gameOver() && contenders().some((p) => !p.online);
+// Hay un juego en curso que se perdería al cambiar de modo.
+const started = () => !gameOver() && (!!match || landed.length > 0 || !!flying);
 
 // Qué pasa ahora, contado para el host (sin viewer) o para el celular de un jugador.
 function turnInfo(viewer) {
@@ -232,15 +253,18 @@ function turnInfo(viewer) {
     return { text: viewer || !first ? 'Elegí el modo de juego.' : `Elegí el modo de juego acá o en ${first.name}.`, canPick: !!viewer };
   }
   if (paused()) {
-    const away = match.duel.filter((p) => !p.online).map((p) => p.name);
+    const away = contenders().filter((p) => !p.online).map((p) => p.name);
     return {
       text: away.length > 1 ? 'Los dos jugadores se desconectaron. Esperando que vuelvan…' : `${away[0]} se desconectó. Esperando que vuelva…`,
-      canEnd: match.duel.includes(viewer),
+      // Puede cortar el que quedó; si no quedó ninguno, cualquiera de los que miran.
+      canEnd: contenders().includes(viewer) || contenders().every((p) => !p.online),
     };
   }
-  if (roundOver()) return { text: result() };
+  // El que elige el modo puede volver a la selección al terminar el juego o mientras falta otro jugador.
+  const canBack = !!viewer && viewer === firstOnline() && (gameOver() || !contenders().length);
+  if (roundOver()) return { text: result(), canBack };
   const p = current();
-  if (!p) return { text: mode === 'turns' ? (firstOnline() ? 'Falta otro jugador: tiene que escanear el QR de la pantalla.' : 'Esperando jugadores: hacen falta 2.') : 'Esperando que se conecte un jugador.' };
+  if (!p) return { text: mode === 'turns' ? (firstOnline() ? 'Falta otro jugador: tiene que escanear el QR de la pantalla.' : 'Esperando jugadores: hacen falta 2.') : 'Esperando que se conecte un jugador.', canBack };
   const mine = p === viewer;
   const who = mine ? 'Tu turno' : `Turno de ${p.name}`;
   const verb = mine ? 'tirá' : 'tira';
@@ -272,6 +296,7 @@ function update() {
   const over = roundOver() && !paused();
   $('turn').hidden = over;
   $('over').hidden = !over;
+  $('end').hidden = !paused();
   $('winner').textContent = text;
   $('restart').textContent = mode === 'single' ? 'Nueva partida' : match && matchOver() ? 'Nuevo juego' : 'Siguiente partida';
   renderScore();
@@ -471,14 +496,26 @@ $('restart').onclick = () => {
   if (mode === 'turns' && matchOver()) startMatch();
   newRound();
 };
+$('end').onclick = () => { if (paused()) setMode(null); };
+const checkMode = () => { for (const input of document.querySelectorAll('#modes input')) input.checked = input.value === mode; };
 function setMode(value) {
   mode = value;
-  match = null;
-  for (const input of document.querySelectorAll('#modes input')) input.checked = input.value === mode;
+  match = solo = null;
+  $('confirm').close();
+  checkMode();
   if (mode === 'turns') startMatch();
   newRound();
 }
-$('modes').onchange = (e) => setMode(e.target.value);
+$('modes').onchange = (e) => {
+  const { value } = e.target;
+  if (!started()) return setMode(value);
+  checkMode(); // hasta que se confirme, sigue el modo actual
+  $('confirm-title').textContent = `¿Cambiar a ${e.target.parentNode.textContent}?`;
+  $('confirm').returnValue = '';
+  // Un <dialog> y no confirm(): el navegador bloquea confirm() dentro del panel de Amp y frenaría el juego.
+  $('confirm').onclose = () => { if ($('confirm').returnValue === 'change') setMode(value); };
+  $('confirm').showModal();
+};
 setMode(null);
 requestAnimationFrame(draw);
 </script>
