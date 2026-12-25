@@ -93,6 +93,8 @@ let connected = false;
 let turn = {};            // último aviso de turno del host: { text, disc, canThrow, flying, canEnd, canPick, canBack }
 let sensors = 'unknown';  // unknown | on | off
 let hold = null;          // medición en curso: { t0, peak, yaw, lastT, alpha0, alpha, motion, orientation }
+let pickShownAt = 0;      // cuándo aparecieron los botones de modo
+const PICK_GUARD_MS = 600; // recién aparecidos no responden: puede ser el segundo toque del botón que estaba ahí
 const MAX_SAMPLES = 3000; // unos 50 s a 60 Hz
 
 function setStatus(text, kind = '') {
@@ -112,6 +114,7 @@ function renderTurn() {
   $('throw').disabled = !canThrow;
   $('throw').textContent = canThrow ? 'Mantené y tirá' : 'Esperá';
   const canPick = connected && !!turn.canPick;
+  if (canPick && $('pick').hidden) pickShownAt = performance.now();
   $('pick').hidden = !canPick;
   document.querySelector('main').classList.toggle('picking', canPick);
   const canBack = connected && !!turn.canBack;
@@ -264,7 +267,10 @@ $('throw').addEventListener('pointerup', () => release(false));
 $('throw').addEventListener('pointercancel', () => release(true));
 $('throw').addEventListener('contextmenu', (e) => e.preventDefault());
 
-for (const b of document.querySelectorAll('#pick button')) b.onclick = () => net.send({ type: 'msg', data: { type: 'mode', mode: b.value } });
+for (const b of document.querySelectorAll('#pick button')) b.onclick = (e) => {
+  if (e.timeStamp - pickShownAt < PICK_GUARD_MS) return;
+  net.send({ type: 'msg', data: { type: 'mode', mode: b.value } });
+};
 // El host sabe si es "Terminar partida" o "Elegir otro modo": los dos vuelven a la selección.
 $('end').onclick = $('back').onclick = () => net.send({ type: 'msg', data: { type: 'end' } });
 

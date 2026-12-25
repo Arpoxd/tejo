@@ -206,7 +206,7 @@ function startMatch() {
 function newRound() {
   landed = [];
   flying = missed = target = null;
-  if (mode === 'single' && !solo?.online) solo = firstOnline();
+  if (mode === 'single') solo = firstOnline();
   if (mode === 'single') target = {
     x: LANE.x0 + TARGET_R + Math.random() * (LANE.x1 - LANE.x0 - 2 * TARGET_R),
     y: LANE.y0 + TARGET_R + Math.random() * (ZONE_Y - LANE.y0 - 2 * TARGET_R),
