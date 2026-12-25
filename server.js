@@ -7,6 +7,7 @@
 //   srv   -> {type:'room', room}             código de sala asignado al host
 //   guest -> {type:'join', room, id, name}   entra a la sala (id lo genera el guest)
 //   srv   -> {type:'joined', room, id}       confirmación al guest
+//   srv   -> {type:'replaced'}               el mismo guest (id) entró desde otra pestaña; esta se cierra
 //   srv   -> {type:'guest-join', id, name}   aviso al host
 //   srv   -> {type:'guest-leave', id}        aviso al host
 //   guest -> {type:'msg', data}              el host lo recibe como {type:'msg', from:id, data}
@@ -34,6 +35,8 @@ const server = http.createServer(async (req, res) => {
     return send(res, 200, 'image/svg+xml', svg);
   }
   if (url.pathname === '/log' && req.method === 'POST') return saveLog(req, res);
+  // Herramienta de prueba con un jugador simulado: existe solo si se pide al arrancar.
+  if (url.pathname === '/prueba' && process.env.SIMULADOR === '1') return send(res, 200, TYPES['.html'], fs.readFileSync(path.join(__dirname, 'dev', 'prueba.html')));
   const file = ROUTES[url.pathname] || url.pathname.slice(1);
   const full = path.join(PUBLIC, path.normalize(file));
   if (!full.startsWith(PUBLIC + path.sep)) return send(res, 404, 'text/plain', 'no encontrado');
@@ -119,7 +122,7 @@ wss.on('connection', (ws) => {
       const name = String(msg.name || '').trim().slice(0, 20);
       // Si el mismo jugador se reconecta, reemplaza su conexión anterior.
       const prev = room.guests.get(id);
-      if (prev) { prev.replaced = true; prev.close(); }
+      if (prev) { out(prev, { type: 'replaced' }); prev.close(); }
       room.guests.set(id, ws);
       Object.assign(ws, { role: 'guest', room: code, id, name });
       out(ws, { type: 'joined', room: code, id });

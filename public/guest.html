@@ -11,12 +11,23 @@
   #status { padding: 14px; text-align: center; font-weight: 600; background: #374151; }
   #status.ok { background: #22c55e; color: #0b2a16; }
   #status.bad { background: #b91c1c; }
+  #turn { display: flex; align-items: center; justify-content: center; gap: 12px; padding: 14px 16px; font-size: 20px; font-weight: 700; background: #262c33; }
+  #turn.mine { background: #eef1f4; color: #1b1f24; }
+  .dot { width: 26px; height: 26px; border-radius: 50%; flex: none; border: 2px solid #0006; }
+  #status .dot { display: inline-block; width: 16px; height: 16px; margin-right: 8px; vertical-align: -2px; }
+  [hidden] { display: none !important; }
+  #away { position: fixed; inset: 0; z-index: 1; display: flex; flex-direction: column; align-items: center; justify-content: center; gap: 28px; padding: 28px; background: #1b1f24f2; text-align: center; font-size: 22px; font-weight: 700; }
+  #end { padding: 16px 28px; border-radius: 12px; background: #b91c1c; color: #fff; font-weight: 700; }
+  #pick { display: flex; flex-direction: column; gap: 16px; width: min(78vw, 300px); }
+  #pick button { padding: 22px; border-radius: 12px; background: #22c55e; color: #0b2a16; font-size: 22px; font-weight: 800; }
+  #back { padding: 14px 22px; border-radius: 12px; background: #eef1f4; color: #1b1f24; font-weight: 700; }
+  main.back > :is(.meter, #help) { display: none; }
+  main.picking > :not(#pick, #enable) { display: none; }
   #sensors { padding: 10px 16px; text-align: center; font-size: 15px; background: #262c33; }
   #sensors.warn { background: #78350f; }
   main { flex: 1; display: flex; flex-direction: column; align-items: center; justify-content: center; gap: 16px; padding: 20px; }
   button { font: inherit; border: 0; }
   #enable { padding: 12px 20px; border-radius: 10px; background: #ffd166; color: #2a2000; font-weight: 700; }
-  #enable[hidden] { display: none; }
   #throw { width: min(78vw, 300px); aspect-ratio: 1; border-radius: 50%; background: #22c55e; color: #0b2a16; font-size: 24px; font-weight: 800; box-shadow: 0 10px 0 #15803d; touch-action: none; }
   #throw.holding { background: #ffd166; color: #2a2000; box-shadow: 0 4px 0 #b7892b; transform: translateY(6px); }
   #throw:disabled { background: #4b5563; color: #9ca3af; box-shadow: 0 10px 0 #374151; }
@@ -30,9 +41,15 @@
 </head>
 <body>
 <div id="status">Conectando…</div>
+<div id="turn" role="status" hidden><span class="dot"></span><span class="text"></span></div>
 <div id="sensors">Buscando sensores…</div>
 <main>
   <button id="enable" hidden>Habilitar sensores</button>
+  <div id="pick" hidden>
+    <button value="single">Single player</button>
+    <button value="turns">Por turnos</button>
+  </div>
+  <button id="back" hidden>Elegir otro modo</button>
   <button id="throw" disabled>Mantené y tirá</button>
   <div class="meter">
     <div class="label"><span>Fuerza</span><span id="powerText">–</span></div>
@@ -44,13 +61,18 @@
   <div id="result"></div>
   <div id="help">Mantené el botón, hacé el movimiento de tirar el tejo y soltá al final. Girá el celular a la izquierda o a la derecha para apuntar.</div>
 </main>
+<div id="away" role="alertdialog" aria-labelledby="awayText" hidden>
+  <div id="awayText"></div>
+  <button id="end">Terminar partida</button>
+</div>
 <script src="net.js"></script>
 <script>
 const $ = (id) => document.getElementById(id);
 const room = new URLSearchParams(location.search).get('room');
-// El id vive en sessionStorage: sobrevive a recargas y cada pestaña es un celular distinto.
-const id = sessionStorage.getItem('guest-id') || Math.random().toString(36).slice(2, 10);
-sessionStorage.setItem('guest-id', id);
+// El id vive en localStorage: al recargar o escanear el QR de nuevo, el host reconoce al jugador
+// y le devuelve su lugar. Dos pestañas del mismo navegador son el mismo jugador.
+const id = localStorage.getItem('guest-id') || Math.random().toString(36).slice(2, 10);
+localStorage.setItem('guest-id', id);
 
 // Escala del tiro, calibrada con tiros reales (Android): los suaves pican en 5-8 m/s²,
 // los normales en 12-19 y el más fuerte en 32. La curva es una tangente hiperbólica: sube
@@ -68,15 +90,39 @@ const MAX_AIM = 14;       // grados de tiro como máximo
 const FALLBACK_MS = 1500; // respaldo: tiempo apretado para fuerza 100%
 
 let connected = false;
+let turn = {};            // último aviso de turno del host: { text, disc, canThrow, flying, canEnd, canPick, canBack }
 let sensors = 'unknown';  // unknown | on | off
 let hold = null;          // medición en curso: { t0, peak, yaw, lastT, alpha0, alpha, motion, orientation }
+let pickShownAt = 0;      // cuándo aparecieron los botones de modo
+const PICK_GUARD_MS = 600; // recién aparecidos no responden: puede ser el segundo toque del botón que estaba ahí
 const MAX_SAMPLES = 3000; // unos 50 s a 60 Hz
 
 function setStatus(text, kind = '') {
   $('status').textContent = text;
   $('status').className = kind;
   connected = kind === 'ok';
-  $('throw').disabled = !connected;
+  renderTurn();
+}
+
+function renderTurn() {
+  const canThrow = connected && !!turn.canThrow;
+  $('turn').hidden = !connected || !turn.text;
+  $('turn').className = canThrow ? 'mine' : '';
+  $('turn').querySelector('.text').textContent = turn.text;
+  $('turn').querySelector('.dot').hidden = !turn.disc;
+  $('turn').querySelector('.dot').style.background = turn.disc;
+  $('throw').disabled = !canThrow;
+  $('throw').textContent = canThrow ? 'Mantené y tirá' : 'Esperá';
+  const canPick = connected && !!turn.canPick;
+  if (canPick && $('pick').hidden) pickShownAt = performance.now();
+  $('pick').hidden = !canPick;
+  document.querySelector('main').classList.toggle('picking', canPick);
+  const canBack = connected && !!turn.canBack;
+  $('back').hidden = !canBack;
+  document.querySelector('main').classList.toggle('back', canBack);
+  $('away').hidden = !connected || !turn.canEnd;
+  $('awayText').textContent = turn.text;
+  if (!canThrow) release(true); // perdió el turno con el botón apretado
 }
 
 function setSensors(state, text) {
@@ -179,7 +225,7 @@ function showMeasure() {
 
 let fallbackTimer;
 $('throw').addEventListener('pointerdown', (e) => {
-  if (!connected) return;
+  if (!connected || !turn.canThrow) return;
   $('throw').setPointerCapture(e.pointerId);
   $('throw').classList.add('holding');
   $('result').textContent = '';
@@ -221,6 +267,13 @@ $('throw').addEventListener('pointerup', () => release(false));
 $('throw').addEventListener('pointercancel', () => release(true));
 $('throw').addEventListener('contextmenu', (e) => e.preventDefault());
 
+for (const b of document.querySelectorAll('#pick button')) b.onclick = (e) => {
+  if (e.timeStamp - pickShownAt < PICK_GUARD_MS) return;
+  net.send({ type: 'msg', data: { type: 'mode', mode: b.value } });
+};
+// El host sabe si es "Terminar partida" o "Elegir otro modo": los dos vuelven a la selección.
+$('end').onclick = $('back').onclick = () => net.send({ type: 'msg', data: { type: 'end' } });
+
 // ---- Conexión ----
 
 let net;
@@ -235,9 +288,20 @@ if (!room) {
     },
     onMessage(msg) {
       if (msg.type === 'error') setStatus(msg.error, 'bad');
+      else if (msg.type === 'replaced') setStatus('Seguís jugando en otra pestaña de este celular.', 'bad');
       else if (msg.type === 'host-left') setStatus('La pantalla se desconectó, esperando…', 'bad');
       // "welcome" lo manda el host: recién ahí sabemos que la pantalla nos ve.
-      else if (msg.type === 'msg' && msg.data?.type === 'welcome') setStatus(`Conectado como ${msg.data.name} (sala ${room})`, 'ok');
+      else if (msg.type === 'msg' && msg.data?.type === 'welcome') {
+        setStatus(`Conectado como ${msg.data.name} (sala ${room})`, 'ok');
+        const dot = document.createElement('span');
+        dot.className = 'dot';
+        dot.style.background = msg.data.color;
+        $('status').prepend(dot);
+      } else if (msg.type === 'msg' && msg.data?.type === 'turn') {
+        turn = msg.data;
+        if (!turn.flying) $('result').textContent = '';
+        renderTurn();
+      }
     },
   });
 }
