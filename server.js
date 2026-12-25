@@ -7,6 +7,7 @@
 //   srv   -> {type:'room', room}             código de sala asignado al host
 //   guest -> {type:'join', room, id, name}   entra a la sala (id lo genera el guest)
 //   srv   -> {type:'joined', room, id}       confirmación al guest
+//   srv   -> {type:'replaced'}               el mismo guest (id) entró desde otra pestaña; esta se cierra
 //   srv   -> {type:'guest-join', id, name}   aviso al host
 //   srv   -> {type:'guest-leave', id}        aviso al host
 //   guest -> {type:'msg', data}              el host lo recibe como {type:'msg', from:id, data}
@@ -119,7 +120,7 @@ wss.on('connection', (ws) => {
       const name = String(msg.name || '').trim().slice(0, 20);
       // Si el mismo jugador se reconecta, reemplaza su conexión anterior.
       const prev = room.guests.get(id);
-      if (prev) { prev.replaced = true; prev.close(); }
+      if (prev) { out(prev, { type: 'replaced' }); prev.close(); }
       room.guests.set(id, ws);
       Object.assign(ws, { role: 'guest', room: code, id, name });
       out(ws, { type: 'joined', room: code, id });
@@ -147,7 +148,7 @@ wss.on('connection', (ws) => {
       for (const g of room.guests.values()) out(g, { type: 'host-left' });
       // Da tiempo a que el host recargue la página antes de borrar la sala.
       setTimeout(() => { if (!room.host && rooms.get(ws.room) === room) rooms.delete(ws.room); }, 60_000);
-    } else if (ws.role === 'guest' && room.guests.get(ws.id) === ws) {
+    } else if (ws.role === 'guest') {
       room.guests.delete(ws.id);
       out(room.host, { type: 'guest-leave', id: ws.id });
     }

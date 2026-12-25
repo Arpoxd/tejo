@@ -6,9 +6,11 @@ function connect({ hello, onMessage, onStatus }) {
   let ws;
   let retry = 500;
   let timer;
+  let replaced = false;
 
   function open() {
     clearTimeout(timer);
+    replaced = false;
     ws = new WebSocket(url);
     onStatus('conectando');
     ws.onopen = () => {
@@ -16,8 +18,13 @@ function connect({ hello, onMessage, onStatus }) {
       onStatus('conectado');
       ws.send(JSON.stringify(hello()));
     };
-    ws.onmessage = (e) => onMessage(JSON.parse(e.data));
+    ws.onmessage = (e) => {
+      const msg = JSON.parse(e.data);
+      if (msg.type === 'replaced') replaced = true;
+      onMessage(msg);
+    };
     ws.onclose = () => {
+      if (replaced) return; // el mismo jugador entró desde otra pestaña: no pelearle el lugar
       onStatus('desconectado');
       timer = setTimeout(open, retry);
       retry = Math.min(retry * 2, 5000);
