@@ -31,3 +31,23 @@ El host debe mostrar "Se conectó Celular N", animar el tejo, bajar los tejos di
 Para leer los logs: `jq -c '{outcome, mode: .result.mode, power: .result.power, angleDeg: .result.angleDeg, peak: .result.peak, turnDeg: .result.turnDeg, ms: .result.durationMs}' logs/throws.jsonl`.
 
 Los portales de Amp piden iniciar sesión fuera del orb, así que un celular sin sesión de Amp no puede abrir la URL del QR.
+
+## Flujo de desarrollo
+
+Cada tarea es una tarjeta del [tablero de Trello](https://trello.com/b/6Rk82PDC), con su propio thread y su propio branch creado desde `main`. Las columnas, en orden:
+
+1. **Por hacer**: planificada, sin thread.
+2. **En curso**: hay un thread trabajando en su branch.
+3. **Para probar**: el usuario tiene el link y los pasos para probar.
+4. **con PR activo**: el usuario la aprobó y hay un pull request abierto.
+5. **Terminadas**: está en `main`.
+6. **En produccion**: publicada para los jugadores.
+
+Reglas para cada thread:
+
+- Hacé solo tu tarea. Si aparece otra, reportala a Puck para que vaya en una tarjeta nueva.
+- Subí tu branch cuando pasen sus pruebas. No abras un pull request ni hagas merge sin el OK del usuario.
+- Reportale a Puck el branch, el commit, el link de prueba y los pasos para probar. Puck crea y mueve las tarjetas.
+- Si la prueba del usuario falla, corregí en el mismo thread y el mismo branch.
+- `main` está protegida: solo cambia con un pull request.
+- Si dos tareas tocan los mismos archivos, van una después de la otra.
