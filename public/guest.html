@@ -1,0 +1,65 @@
+<!doctype html>
+<html lang="es">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>Control</title>
+<style>
+  * { box-sizing: border-box; }
+  html, body { margin: 0; height: 100%; background: #1b1f24; color: #eef1f4; font: 18px/1.4 system-ui, sans-serif; }
+  body { display: flex; flex-direction: column; }
+  #status { padding: 16px; text-align: center; font-weight: 600; background: #374151; }
+  #status.ok { background: #22c55e; color: #0b2a16; }
+  #status.bad { background: #b91c1c; }
+  main { flex: 1; display: flex; flex-direction: column; align-items: center; justify-content: center; gap: 16px; padding: 24px; }
+  button { width: min(80vw, 320px); aspect-ratio: 1; border-radius: 50%; border: 0; background: #22c55e; color: #0b2a16; font: inherit; font-size: 28px; font-weight: 800; box-shadow: 0 10px 0 #15803d; touch-action: manipulation; }
+  button:active { transform: translateY(6px); box-shadow: 0 4px 0 #15803d; }
+  button:disabled { background: #4b5563; color: #9ca3af; box-shadow: 0 10px 0 #374151; }
+  #sent { color: #9aa4ae; min-height: 1.4em; }
+</style>
+</head>
+<body>
+<div id="status">Conectando…</div>
+<main>
+  <button id="press" disabled>Tocar</button>
+  <div id="sent"></div>
+</main>
+<script src="net.js"></script>
+<script>
+const $ = (id) => document.getElementById(id);
+const room = new URLSearchParams(location.search).get('room');
+// El id vive en sessionStorage: sobrevive a recargas y cada pestaña es un celular distinto.
+const id = sessionStorage.getItem('guest-id') || Math.random().toString(36).slice(2, 10);
+sessionStorage.setItem('guest-id', id);
+let presses = 0;
+
+function setStatus(text, kind = '') {
+  $('status').textContent = text;
+  $('status').className = kind;
+  $('press').disabled = kind !== 'ok';
+}
+
+if (!room) {
+  setStatus('Falta la sala: escaneá el QR de la pantalla.', 'bad');
+} else {
+  const net = connect({
+    hello: () => ({ type: 'join', room, id }),
+    onStatus(s) {
+      if (s !== 'conectado') setStatus(s === 'conectando' ? 'Conectando…' : 'Sin conexión, reintentando…', 'bad');
+      else setStatus('Esperando a la pantalla…');
+    },
+    onMessage(msg) {
+      if (msg.type === 'error') setStatus(msg.error, 'bad');
+      else if (msg.type === 'host-left') setStatus('La pantalla se desconectó, esperando…', 'bad');
+      // "welcome" lo manda el host: recién ahí sabemos que la pantalla nos ve.
+      else if (msg.type === 'msg' && msg.data?.type === 'welcome') setStatus(`Conectado a la pantalla como ${msg.data.name} (sala ${room})`, 'ok');
+    },
+  });
+  $('press').onclick = () => {
+    net.send({ type: 'msg', data: { type: 'press' } });
+    $('sent').textContent = `Toques enviados: ${++presses}`;
+  };
+}
+</script>
+</body>
+</html>

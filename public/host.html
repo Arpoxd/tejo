@@ -1,0 +1,287 @@
+<!doctype html>
+<html lang="es">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>Tejo · Pantalla</title>
+<style>
+  * { box-sizing: border-box; }
+  html, body { margin: 0; height: 100%; background: #1b1f24; color: #eef1f4; font: 16px/1.4 system-ui, sans-serif; }
+  body { display: flex; }
+  #left { flex: 1; display: flex; align-items: center; justify-content: center; padding: 16px; min-width: 0; background: #2f5d3a; }
+  canvas { height: 100%; max-width: 100%; aspect-ratio: 2 / 5; border-radius: 10px; box-shadow: 0 8px 30px #0008; }
+  #right { flex: 1; display: flex; flex-direction: column; gap: 18px; padding: 28px; overflow-y: auto; }
+  h1 { margin: 0; font-size: 26px; }
+  h2 { margin: 0 0 8px; font-size: 13px; text-transform: uppercase; letter-spacing: 1px; color: #9aa4ae; }
+  #room { font-family: ui-monospace, monospace; color: #ffd166; }
+  #status { font-size: 14px; color: #9aa4ae; }
+  #status.bad { color: #ff6b6b; }
+  .join { display: flex; gap: 16px; align-items: center; }
+  #qr { width: 180px; height: 180px; background: #fff; border-radius: 10px; padding: 6px; flex: none; }
+  #link { font-size: 12px; word-break: break-all; color: #9aa4ae; }
+  #left-count { font-size: 64px; font-weight: 800; line-height: 1; font-variant-numeric: tabular-nums; }
+  #tejos { display: flex; gap: 6px; margin-top: 8px; flex-wrap: wrap; }
+  #tejos span { width: 20px; height: 20px; border-radius: 50%; background: #9aa4ae; }
+  #tejos span.used { background: #3a424b; }
+  ol, ul { list-style: none; margin: 0; padding: 0; display: flex; flex-direction: column; gap: 6px; }
+  #ranking li { display: flex; align-items: center; gap: 12px; padding: 10px 14px; background: #262c33; border-radius: 10px; font-size: 18px; }
+  #ranking .pos { font-weight: 800; color: #ffd166; width: 1.4em; }
+  #ranking .name { flex: 1; }
+  #ranking .dist { font-variant-numeric: tabular-nums; font-weight: 700; }
+  .dot { width: 16px; height: 16px; border-radius: 50%; flex: none; border: 2px solid #0006; }
+  #guests { flex-direction: row; flex-wrap: wrap; }
+  #guests li { display: flex; align-items: center; gap: 6px; padding: 4px 10px; background: #262c33; border-radius: 999px; font-size: 14px; }
+  .empty { color: #6b7480; background: none !important; padding: 0 !important; font-size: 15px; }
+  #over { background: #ffd166; color: #2a2000; border-radius: 12px; padding: 16px; display: flex; flex-direction: column; gap: 10px; }
+  #over[hidden] { display: none; }
+  #over strong { font-size: 22px; }
+  button { padding: 10px 16px; border: 0; border-radius: 8px; background: #2a2000; color: #ffd166; font: inherit; font-weight: 700; cursor: pointer; }
+  #toasts { position: fixed; top: 20px; right: 20px; display: flex; flex-direction: column; gap: 8px; }
+  .toast { background: #22c55e; color: #0b2a16; font-weight: 600; padding: 12px 18px; border-radius: 10px; box-shadow: 0 6px 20px #0008; animation: in .2s; }
+  .toast.leave { background: #f59e0b; color: #2a1a00; }
+  @keyframes in { from { transform: translateY(-10px); opacity: 0; } }
+</style>
+</head>
+<body>
+<div id="left"><canvas id="canvas" width="400" height="1000"></canvas></div>
+<div id="right">
+  <div>
+    <h1>Tejo · Sala <span id="room">····</span></h1>
+    <div id="status">conectando</div>
+  </div>
+  <div class="join">
+    <img id="qr" alt="Código QR para unirse a la sala">
+    <div>
+      <h2>Escaneá para jugar</h2>
+      <a id="link" target="_blank"></a>
+    </div>
+  </div>
+  <div>
+    <h2>Tejos disponibles</h2>
+    <div id="left-count">8</div>
+    <div id="tejos"></div>
+  </div>
+  <div id="over" hidden>
+    <strong id="winner"></strong>
+    <button id="restart">Nueva partida</button>
+  </div>
+  <div>
+    <h2>Más cerca del disco amarillo</h2>
+    <ol id="ranking"></ol>
+  </div>
+  <div>
+    <h2>Celulares conectados</h2>
+    <ul id="guests"></ul>
+  </div>
+</div>
+<div id="toasts"></div>
+<script src="net.js"></script>
+<script>
+const $ = (id) => document.getElementById(id);
+const TEJOS = 8;
+const COLORS = ['#ef476f', '#4cc9f0', '#06d6a0', '#f78c6b', '#b388eb', '#ffffff', '#8ac926', '#ff9f1c'];
+
+// Pista vista desde arriba, en unidades del canvas (400 × 1000).
+const LANE = { x0: 40, x1: 360, y0: 40, y1: 960 };
+const START = { x: 200, y: 920 };       // de dónde sale el tejo
+const MAX_DIST = 900;                   // distancia con fuerza 1
+const CM = 2;                           // centímetros por unidad: la pista mide unos 18 m
+const TEJO_R = 14, TARGET_R = 16, FLIGHT_MS = 900;
+
+const ctx = $('canvas').getContext('2d');
+let room = sessionStorage.getItem('host-room'); // se recupera la sala si se recarga la página
+const guests = new Map(); // id -> { name, color }
+let count = 0;
+let left, target, landed, flying;
+
+const net = connect({
+  hello: () => ({ type: 'host', room }),
+  onStatus(s) {
+    $('status').textContent = `Servidor: ${s}`;
+    $('status').className = s === 'conectado' ? '' : 'bad';
+    if (s !== 'conectado') { guests.clear(); renderGuests(); }
+  },
+  onMessage(msg) {
+    if (msg.type === 'room') {
+      room = msg.room;
+      sessionStorage.setItem('host-room', room);
+      // URL completa del guest, armada desde donde se abrió esta página (sirve detrás de un portal).
+      const url = new URL(`guest?room=${room}`, location.href).href;
+      $('room').textContent = room;
+      $('qr').src = `qr.svg?text=${encodeURIComponent(url)}`;
+      $('link').href = $('link').textContent = url;
+    } else if (msg.type === 'guest-join') {
+      const g = guests.get(msg.id) || { name: msg.name || `Celular ${++count}`, color: COLORS[(count - 1) % COLORS.length] };
+      guests.set(msg.id, g);
+      net.send({ type: 'msg', to: msg.id, data: { type: 'welcome', name: g.name } });
+      toast(`Se conectó ${g.name}`);
+      renderGuests();
+    } else if (msg.type === 'guest-leave') {
+      toast(`Se desconectó ${guests.get(msg.id)?.name || 'un celular'}`, 'leave');
+      guests.delete(msg.id);
+      renderGuests();
+    } else if (msg.type === 'msg' && msg.data?.type === 'press') {
+      // Provisorio hasta tener el gesto en el guest: el botón tira con fuerza y dirección al azar.
+      throwTejo(msg.from, 0.55 + Math.random() * 0.45, (Math.random() - 0.5) * 0.24);
+    }
+  },
+});
+
+function newGame() {
+  left = TEJOS;
+  landed = [];
+  flying = [];
+  // El disco amarillo cae al azar en el último tercio de la pista (el más lejano).
+  const third = (LANE.y1 - LANE.y0) / 3;
+  target = {
+    x: LANE.x0 + TARGET_R + Math.random() * (LANE.x1 - LANE.x0 - 2 * TARGET_R),
+    y: LANE.y0 + TARGET_R + Math.random() * (third - 2 * TARGET_R),
+  };
+  $('over').hidden = true;
+  renderTejos();
+  renderRanking();
+}
+
+// power: 0 a 1 (qué tan lejos llega). angle: radianes respecto de la línea recta, + a la derecha.
+function throwTejo(id, power, angle) {
+  const g = guests.get(id);
+  if (!g || left === 0) return;
+  left--;
+  const d = power * MAX_DIST;
+  flying.push({ id, name: g.name, color: g.color, power, t0: performance.now(), to: { x: START.x + Math.sin(angle) * d, y: START.y - Math.cos(angle) * d } });
+  renderTejos();
+}
+
+function land(t) {
+  const { x, y } = t.to;
+  const inLane = x > LANE.x0 && x < LANE.x1 && y > LANE.y0 && y < LANE.y1;
+  landed.push({ ...t.to, name: t.name, color: t.color, inLane, dist: Math.hypot(x - target.x, y - target.y) * CM });
+  renderRanking();
+  if (left === 0 && flying.length === 0) {
+    const best = ranking()[0];
+    $('winner').textContent = best
+      ? `Fin de la partida. Ganó ${best.name} a ${fmt(best.dist)}.`
+      : 'Fin de la partida. Ningún tejo quedó en la pista.';
+    $('over').hidden = false;
+  }
+}
+
+// Solo cuentan los tejos que quedaron dentro de la pista.
+const ranking = () => landed.filter((t) => t.inLane).sort((a, b) => a.dist - b.dist).slice(0, 3);
+const fmt = (cm) => (cm < 100 ? `${Math.round(cm)} cm` : `${(cm / 100).toFixed(2)} m`);
+
+// ---- Dibujo ----
+
+function draw(now) {
+  ctx.fillStyle = '#2f5d3a';
+  ctx.fillRect(0, 0, 400, 1000);
+  ctx.fillStyle = '#a07850';
+  ctx.fillRect(LANE.x0, LANE.y0, LANE.x1 - LANE.x0, LANE.y1 - LANE.y0);
+  // Marca del último tercio y línea de lanzamiento
+  ctx.strokeStyle = '#f3ead855';
+  ctx.lineWidth = 2;
+  ctx.setLineDash([10, 10]);
+  const third = LANE.y0 + (LANE.y1 - LANE.y0) / 3;
+  ctx.beginPath(); ctx.moveTo(LANE.x0, third); ctx.lineTo(LANE.x1, third); ctx.stroke();
+  ctx.strokeStyle = '#f3ead8';
+  ctx.lineWidth = 4;
+  ctx.beginPath(); ctx.moveTo(LANE.x0, START.y - 30); ctx.lineTo(LANE.x1, START.y - 30); ctx.stroke();
+  ctx.setLineDash([]);
+
+  disc(target.x, target.y, TARGET_R, '#ffd166');
+
+  const top = ranking();
+  for (const t of landed) {
+    disc(t.x, t.y, TEJO_R, t.color, t.inLane ? 1 : 0.35);
+    const pos = top.indexOf(t);
+    if (pos >= 0) label(t.x, t.y, pos + 1);
+  }
+
+  // En el aire: parábola, la altura agranda el tejo y aleja la sombra.
+  for (let i = flying.length - 1; i >= 0; i--) {
+    const t = flying[i];
+    const k = Math.min(1, (now - t.t0) / FLIGHT_MS);
+    const x = START.x + (t.to.x - START.x) * k, y = START.y + (t.to.y - START.y) * k;
+    const h = Math.sin(Math.PI * k) * (0.4 + t.power);
+    ctx.fillStyle = '#0000004d';
+    ctx.beginPath(); ctx.ellipse(x + h * 26, y + h * 26, TEJO_R, TEJO_R * 0.8, 0, 0, Math.PI * 2); ctx.fill();
+    disc(x, y, TEJO_R * (1 + h * 0.8), t.color);
+    if (k >= 1) { flying.splice(i, 1); land(t); }
+  }
+  requestAnimationFrame(draw);
+}
+
+function disc(x, y, r, color, alpha = 1) {
+  ctx.globalAlpha = alpha;
+  ctx.fillStyle = color;
+  ctx.strokeStyle = '#0009';
+  ctx.lineWidth = 3;
+  ctx.beginPath(); ctx.arc(x, y, r, 0, Math.PI * 2); ctx.fill(); ctx.stroke();
+  ctx.fillStyle = '#fff6';
+  ctx.beginPath(); ctx.arc(x - r * 0.3, y - r * 0.3, r * 0.3, 0, Math.PI * 2); ctx.fill();
+  ctx.globalAlpha = 1;
+}
+
+function label(x, y, n) {
+  ctx.font = 'bold 15px system-ui';
+  ctx.textAlign = 'center';
+  ctx.textBaseline = 'middle';
+  ctx.lineWidth = 4;
+  ctx.strokeStyle = '#000';
+  ctx.strokeText(n, x, y + 1);
+  ctx.fillStyle = '#fff';
+  ctx.fillText(n, x, y + 1);
+}
+
+// ---- Panel ----
+
+function renderTejos() {
+  $('left-count').textContent = left;
+  $('tejos').innerHTML = '';
+  for (let i = 0; i < TEJOS; i++) {
+    const s = document.createElement('span');
+    if (i >= left) s.className = 'used';
+    $('tejos').append(s);
+  }
+}
+
+function renderRanking() {
+  const top = ranking();
+  $('ranking').innerHTML = top.length ? '' : '<li class="empty">Todavía no hay tejos en la pista.</li>';
+  top.forEach((t, i) => {
+    const li = document.createElement('li');
+    li.innerHTML = '<span class="pos"></span><span class="dot"></span><span class="name"></span><span class="dist"></span>';
+    li.querySelector('.pos').textContent = i + 1;
+    li.querySelector('.dot').style.background = t.color;
+    li.querySelector('.name').textContent = t.name;
+    li.querySelector('.dist').textContent = fmt(t.dist);
+    $('ranking').append(li);
+  });
+}
+
+function renderGuests() {
+  $('guests').innerHTML = guests.size ? '' : '<li class="empty">Ninguno todavía.</li>';
+  for (const g of guests.values()) {
+    const li = document.createElement('li');
+    li.innerHTML = '<span class="dot"></span><span></span>';
+    li.firstChild.style.background = g.color;
+    li.lastChild.textContent = g.name;
+    $('guests').append(li);
+  }
+}
+
+function toast(text, kind = '') {
+  const el = document.createElement('div');
+  el.className = `toast ${kind}`;
+  el.textContent = text;
+  $('toasts').append(el);
+  setTimeout(() => el.remove(), 4000);
+}
+
+$('restart').onclick = newGame;
+newGame();
+renderGuests();
+requestAnimationFrame(draw);
+</script>
+</body>
+</html>
