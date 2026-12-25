@@ -1,0 +1,105 @@
+<!doctype html>
+<html lang="es">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>Tejo · Prueba con jugadores simulados</title>
+<style>
+  * { box-sizing: border-box; }
+  html, body { margin: 0; height: 100%; background: #1b1f24; color: #eef1f4; font: 16px/1.4 system-ui, sans-serif; }
+  body { display: flex; flex-direction: column; }
+  #bar { display: flex; flex-wrap: wrap; align-items: center; gap: 10px 28px; padding: 10px 20px; background: #4c1d95; }
+  #hint { flex: 1; }
+  .sim { display: flex; align-items: center; gap: 10px; }
+  button { min-width: 8em; padding: 8px 14px; border: 0; border-radius: 8px; background: #fff; color: #4c1d95; font: inherit; font-weight: 700; cursor: pointer; }
+  button:disabled { opacity: .5; cursor: default; }
+  .end { background: #b91c1c; color: #fff; }
+  [hidden] { display: none; }
+  iframe { flex: 1; width: 100%; border: 0; }
+</style>
+</head>
+<body>
+<div id="bar">
+  <strong>Modo de prueba</strong>
+  <span id="hint" role="status"></span>
+</div>
+<iframe id="host" src="./" title="Pantalla del juego"></iframe>
+<script>
+// Herramienta de prueba: la pantalla normal del juego más dos jugadores simulados, que entran
+// a la sala por WebSocket como un celular más. El servidor la entrega solo con SIMULADOR=1.
+const $ = (id) => document.getElementById(id);
+const THINK_MS = 1500; // lo que tardan en tirar cuando les toca
+const hostPage = (selector) => $('host').contentDocument?.querySelector(selector);
+
+function simulated(n) {
+  const name = `Simulado ${n}`;
+  const id = `simulado${n}`; // fijo, así recupera su lugar al volver a conectarse
+  const el = document.createElement('div');
+  el.className = 'sim';
+  el.innerHTML = '<span></span><button class="toggle"></button><button class="end" hidden>Terminar partida</button>';
+  el.firstChild.textContent = name;
+  $('bar').append(el);
+  const toggle = el.querySelector('.toggle'), end = el.querySelector('.end');
+
+  let wanted = false; // el usuario lo quiere conectado
+  let joined = false;
+  let turn = {};      // último aviso de turno, igual que en un celular
+  let ws, throwTimer, retryTimer;
+
+  function send(data) {
+    if (ws?.readyState === WebSocket.OPEN) ws.send(JSON.stringify(data));
+  }
+
+  function open() {
+    const url = new URL('ws', location.href);
+    url.protocol = url.protocol === 'https:' ? 'wss:' : 'ws:';
+    const socket = ws = new WebSocket(url);
+    socket.onopen = () => send({ type: 'join', room: hostPage('#room').textContent, id, name });
+    socket.onmessage = (e) => {
+      const msg = JSON.parse(e.data);
+      if (msg.type === 'error') socket.close(); // la pantalla todavía no volvió: reintenta
+      if (msg.type === 'joined') joined = true;
+      if (msg.type === 'msg' && msg.data.type === 'turn') {
+        turn = msg.data;
+        clearTimeout(throwTimer);
+        // Este rango cae siempre en los dos últimos tercios, así que también sirve para el amarillo.
+        if (turn.canThrow) throwTimer = setTimeout(() => send({ type: 'msg', data: { type: 'throw', power: 0.45 + Math.random() * 0.4, angle: (Math.random() - 0.5) * 0.3 } }), THINK_MS);
+      }
+    };
+    socket.onclose = () => {
+      if (socket !== ws) return; // ya se volvió a conectar
+      joined = false;
+      turn = {};
+      clearTimeout(throwTimer);
+      if (wanted) retryTimer = setTimeout(open, 1000);
+    };
+  }
+
+  toggle.onclick = () => {
+    wanted = !wanted;
+    clearTimeout(retryTimer);
+    clearTimeout(throwTimer);
+    if (wanted) open(); else ws.close();
+    render();
+  };
+  end.onclick = () => send({ type: 'msg', data: { type: 'end' } });
+
+  return (phone) => {
+    toggle.textContent = !wanted ? 'Conectar' : joined ? 'Desconectar' : 'Conectando…';
+    toggle.disabled = !wanted && !phone;
+    end.hidden = !turn.canEnd;
+  };
+}
+
+const sims = [simulated(1), simulated(2)];
+function render() {
+  // Primero tiene que entrar el celular real: el primero conectado es el que elige el modo.
+  const phone = !!hostPage('#guests li:not(.empty)');
+  $('hint').textContent = phone ? 'Los jugadores simulados juegan solos.' : 'Primero escaneá el QR con tu celular.';
+  for (const renderSim of sims) renderSim(phone);
+}
+setInterval(render, 250);
+render();
+</script>
+</body>
+</html>
