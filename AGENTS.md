@@ -54,8 +54,10 @@ Cada tarea es una tarjeta del [tablero de Trello](https://trello.com/b/6Rk82PDC)
 Reglas para cada thread:
 
 - Hacé solo tu tarea. Si aparece otra, reportala a Puck para que vaya en una tarjeta nueva.
-- Subí tu branch cuando pasen sus pruebas. No abras un pull request ni hagas merge sin el OK del usuario.
+- Subí tu branch cuando pasen sus pruebas. Abrí el pull request cuando el usuario dé por buena la prueba, sin pedirle otro OK. El merge a `main` y publicar para los jugadores sí necesitan su OK.
 - Reportale a Puck el branch, el commit, el link de prueba y los pasos para probar. Puck crea y mueve las tarjetas.
 - Si la prueba del usuario falla, corregí en el mismo thread y el mismo branch.
+- Cada pull request lo revisa solo Claude, en un thread distinto del que lo programó. El revisor explica cómo reproducir cada hallazgo, y no cambia código ni hace merge. Puck comprueba los hallazgos y le pasa un resumen al usuario antes de pedirle el OK para el merge.
+- Si la revisión encuentra algo para corregir, corregilo en el mismo thread y el mismo pull request. Si la corrección cambia cómo se juega, la tarjeta vuelve a "Para probar".
 - `main` está protegida: solo cambia con un pull request.
 - Si dos tareas tocan los mismos archivos, van una después de la otra.
