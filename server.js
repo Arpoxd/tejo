@@ -33,6 +33,7 @@ const server = http.createServer(async (req, res) => {
     const svg = await QRCode.toString(text, { type: 'svg', margin: 2, errorCorrectionLevel: 'M' });
     return send(res, 200, 'image/svg+xml', svg);
   }
+  if (url.pathname === '/log' && req.method === 'POST') return saveLog(req, res);
   const file = ROUTES[url.pathname] || url.pathname.slice(1);
   const full = path.join(PUBLIC, path.normalize(file));
   if (!full.startsWith(PUBLIC + path.sep)) return send(res, 404, 'text/plain', 'no encontrado');
@@ -41,6 +42,28 @@ const server = http.createServer(async (req, res) => {
     send(res, 200, TYPES[path.extname(full)] || 'application/octet-stream', body);
   });
 });
+
+// Logs de calibración: cada POST /log agrega una línea JSON a logs/throws.jsonl.
+const LOG_FILE = path.join(__dirname, 'logs', 'throws.jsonl');
+const MAX_LOG = 5 * 1024 * 1024;
+
+function saveLog(req, res) {
+  let body = '';
+  req.setEncoding('utf8');
+  req.on('data', (chunk) => {
+    body += chunk;
+    if (body.length > MAX_LOG) { send(res, 413, 'text/plain', 'muy grande'); req.destroy(); }
+  });
+  req.on('end', () => {
+    if (res.writableEnded) return;
+    let entry;
+    try { entry = JSON.parse(body); } catch { return send(res, 400, 'text/plain', 'JSON inválido'); }
+    if (!entry || typeof entry !== 'object' || Array.isArray(entry)) return send(res, 400, 'text/plain', 'JSON inválido');
+    const line = JSON.stringify({ receivedAt: new Date().toISOString(), ...entry }) + '\n';
+    fs.mkdirSync(path.dirname(LOG_FILE), { recursive: true });
+    fs.appendFile(LOG_FILE, line, (err) => send(res, err ? 500 : 204, 'text/plain', ''));
+  });
+}
 
 function send(res, status, type, body) {
   res.writeHead(status, { 'content-type': type, 'cache-control': 'no-store' });

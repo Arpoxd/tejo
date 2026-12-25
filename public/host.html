@@ -39,6 +39,9 @@
   #toasts { position: fixed; top: 20px; right: 20px; display: flex; flex-direction: column; gap: 8px; }
   .toast { background: #22c55e; color: #0b2a16; font-weight: 600; padding: 12px 18px; border-radius: 10px; box-shadow: 0 6px 20px #0008; animation: in .2s; }
   .toast.leave { background: #f59e0b; color: #2a1a00; }
+  details { font-size: 14px; color: #9aa4ae; }
+  summary { cursor: pointer; font-size: 13px; text-transform: uppercase; letter-spacing: 1px; }
+  #debug-data { margin: 8px 0 0; padding: 10px 12px; background: #262c33; border-radius: 8px; color: #eef1f4; font: 13px/1.5 ui-monospace, monospace; white-space: pre-wrap; }
   @keyframes in { from { transform: translateY(-10px); opacity: 0; } }
 </style>
 </head>
@@ -73,6 +76,10 @@
     <h2>Celulares conectados</h2>
     <ul id="guests"></ul>
   </div>
+  <details id="debug">
+    <summary>Debug del último tiro</summary>
+    <pre id="debug-data">Sin tiros todavía.</pre>
+  </details>
 </div>
 <div id="toasts"></div>
 <script src="net.js"></script>
@@ -120,9 +127,11 @@ const net = connect({
       toast(`Se desconectó ${guests.get(msg.id)?.name || 'un celular'}`, 'leave');
       guests.delete(msg.id);
       renderGuests();
-    } else if (msg.type === 'msg' && msg.data?.type === 'press') {
-      // Provisorio hasta tener el gesto en el guest: el botón tira con fuerza y dirección al azar.
-      throwTejo(msg.from, 0.55 + Math.random() * 0.45, (Math.random() - 0.5) * 0.24);
+    } else if (msg.type === 'msg' && msg.data?.type === 'throw') {
+      const power = Math.min(1, Math.max(0, Number(msg.data.power) || 0));
+      const angle = Math.min(0.4, Math.max(-0.4, Number(msg.data.angle) || 0));
+      throwTejo(msg.from, power, angle);
+      showDebug(msg.from, power, angle, msg.data.debug);
     }
   },
 });
@@ -268,6 +277,21 @@ function renderGuests() {
     li.lastChild.textContent = g.name;
     $('guests').append(li);
   }
+}
+
+function showDebug(id, power, angle, d = {}) {
+  const n = (v, digits = 1) => (typeof v === 'number' ? v.toFixed(digits) : '–');
+  $('debug-data').textContent = [
+    `Jugador     ${guests.get(id)?.name || id}`,
+    `Modo        ${d.mode === 'sensors' ? 'sensores' : d.mode === 'fallback' ? 'respaldo (tiempo apretado)' : '–'}`,
+    `Fuerza      ${Math.round(power * 100)}%`,
+    `Ángulo      ${n(angle * 180 / Math.PI)}° (${n(angle, 3)} rad, + = derecha)`,
+    `Pico        ${n(d.peak, 2)} m/s²`,
+    `Giro        ${n(d.turnDeg)}° (fuente: ${d.aim || '–'}; giróscopo: ${n(d.gyroYawDeg)}°)`,
+    `Duración    ${d.durationMs ?? '–'} ms`,
+    `Muestras    ${d.motionSamples ?? '–'} movimiento, ${d.orientationSamples ?? '–'} orientación`,
+    `Intervalo   ${n(d.intervalMs)} ms`,
+  ].join('\n');
 }
 
 function toast(text, kind = '') {

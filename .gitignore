@@ -1,3 +1,4 @@
 node_modules/
 .amp/portals/*
 .amp/in/
+logs/

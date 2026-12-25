@@ -2,27 +2,47 @@
 <html lang="es">
 <head>
 <meta charset="utf-8">
-<meta name="viewport" content="width=device-width, initial-scale=1">
-<title>Control</title>
+<meta name="viewport" content="width=device-width, initial-scale=1, maximum-scale=1, user-scalable=no">
+<title>Tejo · Control</title>
 <style>
   * { box-sizing: border-box; }
   html, body { margin: 0; height: 100%; background: #1b1f24; color: #eef1f4; font: 18px/1.4 system-ui, sans-serif; }
-  body { display: flex; flex-direction: column; }
-  #status { padding: 16px; text-align: center; font-weight: 600; background: #374151; }
+  body { display: flex; flex-direction: column; user-select: none; -webkit-user-select: none; -webkit-touch-callout: none; }
+  #status { padding: 14px; text-align: center; font-weight: 600; background: #374151; }
   #status.ok { background: #22c55e; color: #0b2a16; }
   #status.bad { background: #b91c1c; }
-  main { flex: 1; display: flex; flex-direction: column; align-items: center; justify-content: center; gap: 16px; padding: 24px; }
-  button { width: min(80vw, 320px); aspect-ratio: 1; border-radius: 50%; border: 0; background: #22c55e; color: #0b2a16; font: inherit; font-size: 28px; font-weight: 800; box-shadow: 0 10px 0 #15803d; touch-action: manipulation; }
-  button:active { transform: translateY(6px); box-shadow: 0 4px 0 #15803d; }
-  button:disabled { background: #4b5563; color: #9ca3af; box-shadow: 0 10px 0 #374151; }
-  #sent { color: #9aa4ae; min-height: 1.4em; }
+  #sensors { padding: 10px 16px; text-align: center; font-size: 15px; background: #262c33; }
+  #sensors.warn { background: #78350f; }
+  main { flex: 1; display: flex; flex-direction: column; align-items: center; justify-content: center; gap: 16px; padding: 20px; }
+  button { font: inherit; border: 0; }
+  #enable { padding: 12px 20px; border-radius: 10px; background: #ffd166; color: #2a2000; font-weight: 700; }
+  #enable[hidden] { display: none; }
+  #throw { width: min(78vw, 300px); aspect-ratio: 1; border-radius: 50%; background: #22c55e; color: #0b2a16; font-size: 24px; font-weight: 800; box-shadow: 0 10px 0 #15803d; touch-action: none; }
+  #throw.holding { background: #ffd166; color: #2a2000; box-shadow: 0 4px 0 #b7892b; transform: translateY(6px); }
+  #throw:disabled { background: #4b5563; color: #9ca3af; box-shadow: 0 10px 0 #374151; }
+  .meter { width: min(78vw, 300px); }
+  .bar { height: 18px; border-radius: 9px; background: #262c33; overflow: hidden; }
+  .bar div { height: 100%; width: 0; background: linear-gradient(90deg, #22c55e, #ffd166 70%, #ef4444); }
+  .label { display: flex; justify-content: space-between; font-size: 14px; color: #9aa4ae; margin-bottom: 4px; }
+  #result { min-height: 1.4em; font-weight: 700; text-align: center; }
+  #help { font-size: 14px; color: #9aa4ae; text-align: center; max-width: 320px; }
 </style>
 </head>
 <body>
 <div id="status">Conectando…</div>
+<div id="sensors">Buscando sensores…</div>
 <main>
-  <button id="press" disabled>Tocar</button>
-  <div id="sent"></div>
+  <button id="enable" hidden>Habilitar sensores</button>
+  <button id="throw" disabled>Mantené y tirá</button>
+  <div class="meter">
+    <div class="label"><span>Fuerza</span><span id="powerText">–</span></div>
+    <div class="bar"><div id="powerBar"></div></div>
+  </div>
+  <div class="meter">
+    <div class="label"><span>Dirección</span><span id="angleText">–</span></div>
+  </div>
+  <div id="result"></div>
+  <div id="help">Mantené el botón, hacé el movimiento de tirar el tejo y soltá al final. Girá el celular a la izquierda o a la derecha para apuntar.</div>
 </main>
 <script src="net.js"></script>
 <script>
@@ -31,18 +51,183 @@ const room = new URLSearchParams(location.search).get('room');
 // El id vive en sessionStorage: sobrevive a recargas y cada pestaña es un celular distinto.
 const id = sessionStorage.getItem('guest-id') || Math.random().toString(36).slice(2, 10);
 sessionStorage.setItem('guest-id', id);
-let presses = 0;
+
+// Escala del tiro, calibrada con tiros reales (Android): los suaves pican en 5-8 m/s²,
+// los normales en 12-19 y el más fuerte en 32. La curva es una tangente hiperbólica: sube
+// parejo en el rango normal y se aplana arriba, así el 100% pide un tiro claramente fuerte.
+//   pico 7,7 → 33%   12 → 52%   15 → 63%   18,8 → 75%   32 → 98%   35 → 100%
+const MIN_ACCEL = 1.5;    // m/s²; por debajo no fue un tiro
+const FULL_ACCEL = 35;    // m/s² para fuerza 100%
+const POWER_SOFT = 20;    // m/s²; cuanto más chico, antes se aplana la curva
+// Dirección: los tiros "derechos" giraron hasta ±12° sin querer y apuntar costó 20-48°.
+// Se ignoran los primeros 4° y el resto entra suave hasta 14°, el borde de la pista.
+//   giro 12° → 3°   20° → 5°   48° → 11°   90° → 14°
+const AIM_DEADZONE = 4;   // grados de giro que no cuentan
+const AIM_SOFT = 40;      // grados de giro; cuanto más chico, más sensible
+const MAX_AIM = 14;       // grados de tiro como máximo
+const FALLBACK_MS = 1500; // respaldo: tiempo apretado para fuerza 100%
+
+let connected = false;
+let sensors = 'unknown';  // unknown | on | off
+let hold = null;          // medición en curso: { t0, peak, yaw, lastT, alpha0, alpha, motion, orientation }
+const MAX_SAMPLES = 3000; // unos 50 s a 60 Hz
 
 function setStatus(text, kind = '') {
   $('status').textContent = text;
   $('status').className = kind;
-  $('press').disabled = kind !== 'ok';
+  connected = kind === 'ok';
+  $('throw').disabled = !connected;
 }
 
+function setSensors(state, text) {
+  sensors = state;
+  $('sensors').textContent = text;
+  $('sensors').className = state === 'off' ? 'warn' : '';
+}
+
+// ---- Sensores ----
+
+const iosPermission = typeof DeviceMotionEvent !== 'undefined' && typeof DeviceMotionEvent.requestPermission === 'function';
+
+function onMotion(e) {
+  const a = e.acceleration, g = e.accelerationIncludingGravity;
+  let mag = null;
+  if (a && a.x != null) mag = Math.hypot(a.x, a.y, a.z);
+  else if (g && g.x != null) mag = Math.abs(Math.hypot(g.x, g.y, g.z) - 9.81);
+  if (mag == null) return; // la PC dispara el evento pero sin datos
+  if (sensors !== 'on') setSensors('on', 'Sensores activos');
+  if (!hold) return;
+  hold.peak = Math.max(hold.peak, mag);
+  if (hold.motion.length < MAX_SAMPLES) hold.motion.push({
+    t: Math.round(e.timeStamp - hold.t0), interval: e.interval, mag: +mag.toFixed(3),
+    a: a && { x: a.x, y: a.y, z: a.z }, g: g && { x: g.x, y: g.y, z: g.z },
+    r: e.rotationRate && { alpha: e.rotationRate.alpha, beta: e.rotationRate.beta, gamma: e.rotationRate.gamma },
+  });
+  // Giro alrededor del eje de la pantalla (°/s), integrado mientras se mantiene el botón.
+  const r = e.rotationRate;
+  const now = e.timeStamp;
+  if (r && r.alpha != null && hold.lastT != null) hold.yaw += r.alpha * ((now - hold.lastT) / 1000);
+  hold.lastT = now;
+  showMeasure();
+}
+
+function onOrientation(e) {
+  if (hold && e.alpha != null) {
+    if (hold.alpha0 == null) hold.alpha0 = e.alpha;
+    hold.alpha = e.alpha;
+  }
+  if (hold && hold.orientation.length < MAX_SAMPLES) hold.orientation.push({ t: Math.round(e.timeStamp - hold.t0), alpha: e.alpha, beta: e.beta, gamma: e.gamma, absolute: e.absolute });
+}
+
+function listen() {
+  addEventListener('devicemotion', onMotion);
+  addEventListener('deviceorientation', onOrientation);
+  // Si en 1,5 s no llegó ningún dato, no hay sensores: se usa el tiro de respaldo.
+  setTimeout(() => {
+    if (sensors !== 'on') setSensors('off', 'Este dispositivo no tiene sensores de movimiento. Tiro de respaldo: cuanto más tiempo mantengas el botón, más fuerte.');
+  }, 1500);
+}
+
+if (typeof DeviceMotionEvent === 'undefined' || !window.isSecureContext) {
+  setSensors('off', 'Los sensores no están disponibles en este navegador. Tiro de respaldo: cuanto más tiempo mantengas el botón, más fuerte.');
+} else if (iosPermission) {
+  setSensors('unknown', 'Tocá “Habilitar sensores” para tirar con el movimiento del celular.');
+  $('enable').hidden = false;
+} else {
+  listen();
+}
+
+$('enable').onclick = async () => {
+  try {
+    // iOS solo lo permite desde un toque del usuario.
+    const res = await DeviceMotionEvent.requestPermission();
+    if (typeof DeviceOrientationEvent?.requestPermission === 'function') await DeviceOrientationEvent.requestPermission().catch(() => {});
+    $('enable').hidden = true;
+    if (res === 'granted') { setSensors('unknown', 'Buscando sensores…'); listen(); }
+    else setSensors('off', 'No diste permiso a los sensores. Tiro de respaldo: mantené el botón para cargar fuerza. Para habilitarlos, recargá la página y aceptá el permiso.');
+  } catch {
+    setSensors('off', 'No se pudo pedir permiso a los sensores. Tiro de respaldo: mantené el botón para cargar fuerza.');
+  }
+};
+
+// ---- Tiro ----
+
+function measure() {
+  if (sensors === 'on') {
+    const curve = (a) => Math.tanh(Math.max(0, a - MIN_ACCEL) / POWER_SOFT);
+    const power = Math.min(1, curve(hold.peak) / curve(FULL_ACCEL));
+    // Preferimos la orientación (no acumula error); si no hay, el giróscopo integrado.
+    const aim = hold.alpha0 != null ? 'orientation' : hold.lastT != null ? 'gyro' : 'none';
+    let turn = aim === 'orientation' ? hold.alpha - hold.alpha0 : hold.yaw;
+    turn = ((turn + 540) % 360) - 180; // a -180..180
+    // alpha crece al girar a la izquierda; en el host el ángulo positivo es a la derecha.
+    const aimDeg = Math.sign(-turn) * MAX_AIM * Math.tanh(Math.max(0, Math.abs(turn) - AIM_DEADZONE) / AIM_SOFT);
+    const angle = aimDeg * Math.PI / 180;
+    return { mode: 'sensors', power, angle, weak: hold.peak < MIN_ACCEL, peak: hold.peak, aim, turnDeg: turn, gyroYawDeg: hold.yaw };
+  }
+  const power = Math.min(1, (performance.now() - hold.t0) / FALLBACK_MS);
+  return { mode: 'fallback', power, angle: 0, weak: power < 0.05 };
+}
+
+function showMeasure() {
+  const { power, angle } = measure();
+  $('powerBar').style.width = `${Math.round(power * 100)}%`;
+  $('powerText').textContent = sensors === 'on' ? `${Math.round(power * 100)}% (pico ${hold.peak.toFixed(1)} m/s²)` : `${Math.round(power * 100)}%`;
+  const deg = Math.round(angle * 180 / Math.PI);
+  $('angleText').textContent = deg === 0 ? 'derecho' : `${Math.abs(deg)}° a la ${deg > 0 ? 'derecha' : 'izquierda'}`;
+}
+
+let fallbackTimer;
+$('throw').addEventListener('pointerdown', (e) => {
+  if (!connected) return;
+  $('throw').setPointerCapture(e.pointerId);
+  $('throw').classList.add('holding');
+  $('result').textContent = '';
+  hold = { t0: performance.now(), peak: 0, yaw: 0, lastT: null, alpha0: null, alpha: null, motion: [], orientation: [] };
+  if (sensors !== 'on') fallbackTimer = setInterval(showMeasure, 50);
+});
+
+function release(cancel) {
+  if (!hold) return;
+  clearInterval(fallbackTimer);
+  $('throw').classList.remove('holding');
+  const m = measure();
+  showMeasure();
+  const h = hold;
+  hold = null;
+  const durationMs = Math.round(performance.now() - h.t0);
+  const iv = h.motion.map((s) => s.interval).filter((v) => v != null);
+  // Resumen para el panel de debug del host; el detalle crudo va al log del servidor.
+  const debug = {
+    mode: m.mode, peak: m.peak, aim: m.aim, turnDeg: m.turnDeg, gyroYawDeg: m.gyroYawDeg, durationMs,
+    motionSamples: h.motion.length, orientationSamples: h.orientation.length,
+    intervalMs: iv.length ? iv.reduce((x, y) => x + y, 0) / iv.length : null,
+  };
+  const outcome = cancel ? 'cancelled' : m.weak ? 'weak' : 'thrown';
+  saveLog({ outcome, room, guest: id, userAgent: navigator.userAgent, scale: { MIN_ACCEL, FULL_ACCEL, POWER_SOFT, AIM_DEADZONE, AIM_SOFT, MAX_AIM, FALLBACK_MS },
+    result: { power: m.power, angle: m.angle, angleDeg: m.angle * 180 / Math.PI, ...debug }, motion: h.motion, orientation: h.orientation });
+  if (cancel) return;
+  if (m.weak) { $('result').textContent = 'Muy suave, probá de nuevo.'; return; }
+  net.send({ type: 'msg', data: { type: 'throw', power: m.power, angle: m.angle, debug } });
+  $('result').textContent = '¡Allá va!';
+}
+// Cada tiro (también los suaves y cancelados) se guarda en logs/throws.jsonl del servidor para calibrar.
+function saveLog(entry) {
+  fetch(new URL('log', location.href), { method: 'POST', headers: { 'content-type': 'application/json' }, body: JSON.stringify(entry) })
+    .catch(() => {});
+}
+
+$('throw').addEventListener('pointerup', () => release(false));
+$('throw').addEventListener('pointercancel', () => release(true));
+$('throw').addEventListener('contextmenu', (e) => e.preventDefault());
+
+// ---- Conexión ----
+
+let net;
 if (!room) {
   setStatus('Falta la sala: escaneá el QR de la pantalla.', 'bad');
 } else {
-  const net = connect({
+  net = connect({
     hello: () => ({ type: 'join', room, id }),
     onStatus(s) {
       if (s !== 'conectado') setStatus(s === 'conectando' ? 'Conectando…' : 'Sin conexión, reintentando…', 'bad');
@@ -52,13 +237,9 @@ if (!room) {
       if (msg.type === 'error') setStatus(msg.error, 'bad');
       else if (msg.type === 'host-left') setStatus('La pantalla se desconectó, esperando…', 'bad');
       // "welcome" lo manda el host: recién ahí sabemos que la pantalla nos ve.
-      else if (msg.type === 'msg' && msg.data?.type === 'welcome') setStatus(`Conectado a la pantalla como ${msg.data.name} (sala ${room})`, 'ok');
+      else if (msg.type === 'msg' && msg.data?.type === 'welcome') setStatus(`Conectado como ${msg.data.name} (sala ${room})`, 'ok');
     },
   });
-  $('press').onclick = () => {
-    net.send({ type: 'msg', data: { type: 'press' } });
-    $('sent').textContent = `Toques enviados: ${++presses}`;
-  };
 }
 </script>
 </body>
