@@ -39,3 +39,7 @@ Para probar por turnos con un solo celular: `SIMULADOR=1 npm start`, abrí `/pru
 Para leer los logs: `jq -c '{outcome, mode: .result.mode, power: .result.power, angleDeg: .result.angleDeg, peak: .result.peak, turnDeg: .result.turnDeg, ms: .result.durationMs}' logs/throws.jsonl`.
 
 Los portales de Amp piden iniciar sesión fuera del orb, así que un celular sin sesión de Amp no puede abrir la URL del QR.
+
+## Flujo de desarrollo
+
+Tejo sigue el flujo de desarrollo general del Global AGENTS.md del usuario. Su tablero es https://trello.com/b/6Rk82PDC.
