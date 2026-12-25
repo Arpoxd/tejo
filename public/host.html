@@ -167,6 +167,8 @@ const net = connect({
       if (!p || !paused()) return;
       toast(`${p.name} terminó el juego`, 'leave');
       setMode(null);
+    } else if (msg.type === 'msg' && msg.data?.type === 'mode') {
+      if (!mode && msg.from === firstOnline()?.id && ['single', 'turns'].includes(msg.data.mode)) setMode(msg.data.mode);
     }
   },
 });
@@ -196,6 +198,8 @@ function newRound() {
 
 // ---- Turnos ----
 
+// El primer celular conectado: elige el modo y es el que tira en single player.
+const firstOnline = () => players.find((p) => p.online);
 // Quiénes juegan: el primero conectado, o los dos del juego por turnos. El resto mira.
 const contenders = () => (mode === 'single' ? players.filter((p) => p.online).slice(0, 1) : match?.duel || []);
 // En single los 8 tejos son de la partida; por turnos, cada jugador tiene los suyos.
@@ -222,7 +226,11 @@ const paused = () => !!match && !flying && !matchOver() && match.duel.some((p) =
 // Qué pasa ahora, contado para el host (sin viewer) o para el celular de un jugador.
 function turnInfo(viewer) {
   if (flying) return { text: `${flying.name} tiró ${flying.yellow ? 'el tejo amarillo' : 'su tejo'}…`, disc: flying.color, flying: true };
-  if (!mode) return { text: viewer ? 'Esperando que elijan el modo de juego en la pantalla.' : 'Elegí el modo de juego.' };
+  if (!mode) {
+    const first = firstOnline();
+    if (viewer && viewer !== first) return { text: `${first.name} está eligiendo el modo de juego.` };
+    return { text: viewer || !first ? 'Elegí el modo de juego.' : `Elegí el modo de juego acá o en ${first.name}.`, canPick: !!viewer };
+  }
   if (paused()) {
     const away = match.duel.filter((p) => !p.online).map((p) => p.name);
     return {
@@ -232,7 +240,7 @@ function turnInfo(viewer) {
   }
   if (roundOver()) return { text: result() };
   const p = current();
-  if (!p) return { text: mode === 'turns' ? 'Esperando jugadores: hacen falta 2.' : 'Esperando que se conecte un jugador.' };
+  if (!p) return { text: mode === 'turns' ? (firstOnline() ? 'Falta otro jugador: tiene que escanear el QR de la pantalla.' : 'Esperando jugadores: hacen falta 2.') : 'Esperando que se conecte un jugador.' };
   const mine = p === viewer;
   const who = mine ? 'Tu turno' : `Turno de ${p.name}`;
   const verb = mine ? 'tirá' : 'tira';

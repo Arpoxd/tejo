@@ -1,0 +1,84 @@
+<!doctype html>
+<html lang="es">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>Tejo · Prueba con jugador simulado</title>
+<style>
+  * { box-sizing: border-box; }
+  html, body { margin: 0; height: 100%; background: #1b1f24; color: #eef1f4; font: 16px/1.4 system-ui, sans-serif; }
+  body { display: flex; flex-direction: column; }
+  #bar { display: flex; align-items: center; gap: 16px; padding: 10px 20px; background: #4c1d95; }
+  #state { flex: 1; }
+  button { min-width: 13em; padding: 10px 16px; border: 0; border-radius: 8px; background: #fff; color: #4c1d95; font: inherit; font-weight: 700; cursor: pointer; }
+  button:disabled { opacity: .5; cursor: default; }
+  iframe { flex: 1; width: 100%; border: 0; }
+</style>
+</head>
+<body>
+<div id="bar">
+  <strong>Modo de prueba</strong>
+  <span id="state" role="status"></span>
+  <button id="toggle"></button>
+</div>
+<iframe id="host" src="./" title="Pantalla del juego"></iframe>
+<script>
+// Herramienta de prueba: la pantalla normal del juego más un segundo jugador simulado, que
+// entra a la sala por WebSocket como un celular más. El servidor la entrega solo con SIMULADOR=1.
+const $ = (id) => document.getElementById(id);
+const ID = 'simulado'; // fijo, así recupera su lugar al volver a conectarse
+const THINK_MS = 1500; // lo que tarda en tirar cuando le toca
+const hostPage = (selector) => $('host').contentDocument?.querySelector(selector);
+
+let wanted = false; // el usuario lo quiere conectado
+let joined = false;
+let ws, throwTimer, retryTimer;
+
+function open() {
+  const url = new URL('ws', location.href);
+  url.protocol = url.protocol === 'https:' ? 'wss:' : 'ws:';
+  const socket = ws = new WebSocket(url);
+  const send = (msg) => { if (socket.readyState === WebSocket.OPEN) socket.send(JSON.stringify(msg)); };
+  socket.onopen = () => send({ type: 'join', room: hostPage('#room').textContent, id: ID, name: 'Simulado' });
+  socket.onmessage = (e) => {
+    const msg = JSON.parse(e.data);
+    if (msg.type === 'error') socket.close(); // la pantalla todavía no volvió: reintenta
+    if (msg.type === 'joined') joined = true;
+    if (msg.type === 'msg' && msg.data.type === 'turn') {
+      clearTimeout(throwTimer);
+      // Solo juega por turnos: en single player no le gasta los tejos al celular real.
+      if (msg.data.canThrow && hostPage('#modes [value=turns]').checked) throwTimer = setTimeout(() => {
+        // Este rango cae siempre en los dos últimos tercios, así que también sirve para el amarillo.
+        send({ type: 'msg', data: { type: 'throw', power: 0.45 + Math.random() * 0.4, angle: (Math.random() - 0.5) * 0.3 } });
+      }, THINK_MS);
+    }
+  };
+  socket.onclose = () => {
+    joined = false;
+    clearTimeout(throwTimer);
+    if (wanted) retryTimer = setTimeout(open, 1000);
+  };
+}
+
+$('toggle').onclick = () => {
+  wanted = !wanted;
+  clearTimeout(retryTimer);
+  if (wanted) open(); else ws.close();
+  render();
+};
+
+function render() {
+  // Primero tiene que entrar el celular real: el primero conectado es el que elige el modo.
+  const phone = !!hostPage('#guests li:not(.empty)');
+  $('toggle').textContent = wanted ? 'Desconectar jugador' : 'Conectar jugador';
+  $('toggle').disabled = !wanted && !phone;
+  $('state').textContent = joined && wanted ? 'El jugador simulado está conectado y juega solo.'
+    : wanted ? 'Conectando al jugador simulado…'
+    : phone ? 'El jugador simulado está desconectado.'
+    : 'Primero escaneá el QR con tu celular.';
+}
+setInterval(render, 250);
+render();
+</script>
+</body>
+</html>

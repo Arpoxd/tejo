@@ -35,6 +35,8 @@ const server = http.createServer(async (req, res) => {
     return send(res, 200, 'image/svg+xml', svg);
   }
   if (url.pathname === '/log' && req.method === 'POST') return saveLog(req, res);
+  // Herramienta de prueba con un jugador simulado: existe solo si se pide al arrancar.
+  if (url.pathname === '/prueba' && process.env.SIMULADOR === '1') return send(res, 200, TYPES['.html'], fs.readFileSync(path.join(__dirname, 'dev', 'prueba.html')));
   const file = ROUTES[url.pathname] || url.pathname.slice(1);
   const full = path.join(PUBLIC, path.normalize(file));
   if (!full.startsWith(PUBLIC + path.sep)) return send(res, 404, 'text/plain', 'no encontrado');
