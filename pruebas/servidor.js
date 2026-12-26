@@ -13,7 +13,7 @@ exports.test = base.extend({
       const conexiones = new Map(); // puerto del cliente -> su conexión, del lado del servidor
       require('node:diagnostics_channel').subscribe('net.server.socket', ({ socket }) => conexiones.set(socket.remotePort, socket));
       process.on('message', ([orden, valor]) => {
-        if (orden === 'adelantar') mock.timers.tick(valor); else conexiones.get(valor)[orden]();
+        if (orden === 'adelantar') mock.timers.tick(valor); else conexiones.get(valor)?.[orden]();
         process.send('listo');
       });
       require('./server');
