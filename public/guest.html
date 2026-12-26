@@ -187,9 +187,9 @@ let naming = false;       // está escribiendo su nombre: los avisos de la PC no
 let turn = {};            // último aviso de turno del host: { text, disc, canThrow, flying, canEnd, canPick, canBack, won, players }
 let sensors = 'unknown';  // unknown | on | off
 let hold = null;          // medición en curso: { t0, peak, yaw, lastT, alpha0, alpha, motion, orientation }
-let shownAt = 0;          // cuándo aparecieron los botones de modo o se cerró el formulario del nombre
+let pickShownAt = 0;      // cuándo aparecieron los botones de modo
+let renamedAt = -Infinity; // cuándo se cerró "Cambiar nombre"
 const TAP_GUARD_MS = 600; // recién aparecidos, los botones no responden: puede ser el segundo toque del que estaba ahí
-const tooSoon = (e) => e.timeStamp - shownAt < TAP_GUARD_MS;
 const TEJOS = 8;          // por jugador en cada partida, igual que en host.html
 const MAX_SAMPLES = 3000; // unos 50 s a 60 Hz
 
@@ -210,7 +210,7 @@ function renderTurn() {
   $('turn').querySelector('.dot').style.background = turn.disc;
   $('won').hidden = !turn.won;
   $('throw').disabled = !canThrow;
-  if (canPick && $('pick').hidden) shownAt = performance.now();
+  if (canPick && $('pick').hidden) pickShownAt = performance.now();
   $('pick').hidden = !canPick;
   $('back').hidden = !turn.canBack;
   $('end').hidden = !turn.canEnd;
@@ -344,7 +344,7 @@ function showMeasure() {
 
 let fallbackTimer;
 $('throw').addEventListener('pointerdown', (e) => {
-  if (!connected || !turn.canThrow || tooSoon(e)) return;
+  if (!connected || !turn.canThrow || e.timeStamp - renamedAt < TAP_GUARD_MS) return;
   $('throw').setPointerCapture(e.pointerId);
   $('throw').classList.add('holding');
   $('result').textContent = '';
@@ -387,12 +387,12 @@ $('throw').addEventListener('pointercancel', () => release(true));
 $('throw').addEventListener('contextmenu', (e) => e.preventDefault());
 
 for (const b of document.querySelectorAll('#pick button')) b.onclick = (e) => {
-  if (tooSoon(e)) return;
+  if (e.timeStamp - pickShownAt < TAP_GUARD_MS) return;
   net.send({ type: 'msg', data: { type: 'mode', mode: b.value } });
 };
 // El host sabe si es "Terminar partida" o "Elegir otro modo": los dos vuelven a la selección.
 $('end').onclick = $('back').onclick = (e) => {
-  if (tooSoon(e)) return;
+  if (e.timeStamp - renamedAt < TAP_GUARD_MS) return;
   net.send({ type: 'msg', data: { type: 'end' } });
 };
 
@@ -411,7 +411,8 @@ function showName(show) {
   naming = show;
   if (show) release(true); // si justo estaba tirando, el tiro no sale
   else $('nameInput').blur(); // cierra el teclado
-  shownAt = performance.now();
+  pickShownAt = performance.now();
+  if (!show && net) renamedAt = pickShownAt; // sin net es la primera vez que entra
   renderTurn();
 }
 
