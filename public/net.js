@@ -1,4 +1,10 @@
-// Conexión WebSocket con reconexión automática, compartida por host y guest.
+// Lo que comparten host y guest.
+
+// Grados de tiro como máximo, a cada lado: el celular no apunta más que esto, y en single player
+// la PC no pone el amarillo más al costado.
+const MAX_AIM = 14;
+
+// Conexión WebSocket con reconexión automática.
 // La URL se arma desde la página actual, así funciona detrás de un portal o proxy.
 function connect({ hello, onMessage, onStatus }) {
   const url = new URL('ws', location.href);

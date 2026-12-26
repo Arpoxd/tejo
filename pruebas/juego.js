@@ -234,4 +234,4 @@ const test = base.extend({
   },
 });
 
-module.exports = { test, escribirNombre, expect, PISTA, LIMITE_AMARILLO, AMARILLO };
+module.exports = { test, escribirNombre, expect, PISTA, LIMITE_AMARILLO, AMARILLO, SALIDA, ALCANCE };
