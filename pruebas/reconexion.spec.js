@@ -4,6 +4,7 @@ const { test: base, expect, devices } = require('@playwright/test');
 const { spawn } = require('node:child_process');
 const { once } = require('node:events');
 const path = require('node:path');
+const { escribirNombre } = require('./juego.js');
 
 const RESERVA = 30 * 60 * 1000; // lo que se le guarda la sala a la PC
 
@@ -74,6 +75,7 @@ test.describe('Reconexión', () => {
         for (const [i, d] of ['Pixel 7', 'iPhone 13'].entries()) {
           const { defaultBrowserType, ...dispositivo } = devices[d];
           celulares.push(await abrir(url, dispositivo));
+          await escribirNombre(celulares[i]);
           await expect(estado(celulares[i])).toContainText(`Conectado como Celular ${i + 1}`);
         }
         await pc.locator('#modes').getByText(modo).click();
@@ -106,6 +108,7 @@ test.describe('Reconexión', () => {
   test('Al recargar la PC, vuelve a la misma sala con sus celulares', async ({ abrir, pc }) => {
     const url = await link(pc);
     const celular = await abrir(url);
+    await escribirNombre(celular);
     await expect(estado(celular)).toContainText('Conectado como Celular 1');
     await pc.reload();
     await expect(pc.locator('#guests')).toContainText('Celular 1');
@@ -141,6 +144,7 @@ test.describe('Reconexión', () => {
     };
 
     await celular.goto(await link(pc));
+    await escribirNombre(celular);
     await expect(estado(celular)).toContainText('Conectado como Celular 1');
     await vencerSala();
     for (const ms of [1000, 2000, 4000, 8000, 15_000, 15_000]) await pideALos(ms);
@@ -163,6 +167,7 @@ test.describe('Reconexión', () => {
     const url = await link(pc);
     const sala = new URL(url).searchParams.get('room');
     const celular = await abrir(url);
+    await escribirNombre(celular);
     await expect(estado(celular)).toContainText('Conectado como Celular 1');
     await desconectarPC(pc);
     await expect(estado(celular)).toContainText('La pantalla se desconectó, esperando');
@@ -187,6 +192,7 @@ test.describe('Reconexión', () => {
     const pantalla = prueba.frameLocator('#host');
     await expect(pantalla.locator('#link')).toHaveAttribute('href', /room=[A-Z]{4}/);
     const celular = await abrir(await pantalla.locator('#link').getAttribute('href'));
+    await escribirNombre(celular);
     await expect(estado(celular)).toContainText('Conectado como Celular 1');
     const boton = prueba.locator('.sim').first().locator('.toggle');
     await boton.click();

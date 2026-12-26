@@ -21,21 +21,37 @@ function anotarMarcas() {
   };
 }
 
+async function escribirNombre(page, nombre = '') {
+  await page.getByLabel('¿Cómo te llamás?').fill(nombre);
+  await page.getByRole('button', { name: 'Entrar a jugar' }).click();
+}
+
 class Celular {
-  constructor(juego, context, nombre) {
-    Object.assign(this, { juego, context, nombre });
+  // `nombre`: cómo lo muestra el juego. `escribe`: lo que pone al entrar, si pone algo.
+  constructor(juego, context, nombre, escribe = '') {
+    Object.assign(this, { juego, context, nombre, escribe });
   }
 
-  // Escanear el QR: abre el link que muestra la PC. Al volver, el navegador es el mismo.
+  // Escanear el QR: abre el link que muestra la PC. La primera vez pide el nombre.
+  // Al volver, el navegador es el mismo y tiene que entrar directo.
   async entrar() {
     this.page = await this.context.newPage();
     await this.page.goto(await this.juego.pc.locator('#link').getAttribute('href'));
+    if (!this.entro) await escribirNombre(this.page, this.escribe);
+    this.entro = true;
     await expect(this.page.locator('#status')).toContainText(`Conectado como ${this.nombre}`);
     this.turno = this.page.locator('#turn .text');
     this.botonTirar = this.page.locator('#throw');
     this.elegirModo = this.page.locator('#pick');
     this.elegirOtroModo = this.page.locator('#back');
     this.terminarPartida = this.page.locator('#end');
+    this.ganaste = this.page.getByText('¡Ganaste!');
+    this.tablero = this.page.locator('#board');
+  }
+
+  // El renglón de un jugador en el marcador de este celular.
+  renglon(jugador) {
+    return this.tablero.locator('li').filter({ has: this.page.getByText(jugador.nombre, { exact: true }) });
   }
 
   async salir() {
@@ -87,7 +103,7 @@ class Juego {
     Object.assign(this, { pc, browser, celulares: [], marcas: 0 });
     this.turno = pc.locator('#turn .text');
     this.resultado = pc.locator('#winner');
-    this.puntos = pc.locator('#points strong');
+    this.puntos = pc.locator('.player .score');
     this.conectados = pc.locator('#guests li:not(.empty)');
     this.masCercanos = pc.locator('#ranking li:not(.empty)');
     this.siguiente = pc.locator('#restart');
@@ -95,13 +111,17 @@ class Juego {
     this.confirmacion = pc.locator('#confirm');
   }
 
-  async conectar(cantidad = 1) {
+  // Entran sin escribir su nombre: se llaman "Celular N".
+  conectar(cantidad = 1) { return this.conectarCon(...Array(cantidad).fill('')); }
+
+  // Entra un celular por nombre. Si el juego lo muestra distinto: [lo que escribe, cómo queda].
+  async conectarCon(...nombres) {
     const nuevos = [];
-    for (let i = 0; i < cantidad; i++) {
+    for (const [escribe, queda] of nombres.map((n) => [n].flat())) {
       const context = await this.browser.newContext({ viewport: { width: 390, height: 844 } });
       await context.route('**/log', (route) => route.fulfill({ status: 204 })); // sin registros de calibración
       await context.addInitScript(anotarMarcas);
-      const celular = new Celular(this, context, `Celular ${this.celulares.length + 1}`);
+      const celular = new Celular(this, context, queda || escribe || `Celular ${this.celulares.length + 1}`, escribe);
       this.celulares.push(celular);
       await celular.entrar();
       nuevos.push(celular);
@@ -117,8 +137,13 @@ class Juego {
     await expect(this.pc.locator('#modes :checked')).toHaveCount(0);
   }
 
+  // La tarjeta de un jugador en la PC.
+  tarjeta(celular) {
+    return this.pc.locator('.player').filter({ has: this.pc.getByText(celular.nombre, { exact: true }) });
+  }
+
   disponibles(celular) {
-    return this.pc.locator('#tejos li').filter({ hasText: celular.nombre }).locator('.dot:not(.used)');
+    return this.tarjeta(celular).locator('.discs .dot:not(.used)');
   }
 
   // La PC les avisa a los celulares un instante después de cambiar, y hasta entonces muestran el turno
@@ -209,4 +234,4 @@ const test = base.extend({
   },
 });
 
-module.exports = { test, expect, PISTA, LIMITE_AMARILLO, AMARILLO };
+module.exports = { test, escribirNombre, expect, PISTA, LIMITE_AMARILLO, AMARILLO };

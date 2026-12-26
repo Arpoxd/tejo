@@ -1,10 +1,10 @@
 // Una prueba por regla del juego. Las reglas son de Leandro: https://trello.com/c/eIONya92
 // Si una falla, el juego dejó de cumplir esa regla: no cambies la prueba sin su OK.
-const { test, expect, PISTA, LIMITE_AMARILLO, AMARILLO } = require('./juego.js');
+const { test, expect, escribirNombre, PISTA, LIMITE_AMARILLO, AMARILLO } = require('./juego.js');
 
 // Dos celulares en un juego por turnos. Devuelve quién tira el amarillo y el otro.
-async function porTurnos(juego) {
-  const dos = await juego.conectar(2);
+async function porTurnos(juego, nombres = ['', '']) {
+  const dos = await juego.conectarCon(...nombres);
   await juego.tocarModo('Por turnos');
   const tiraAmarillo = await juego.leToca();
   return { tiraAmarillo, otro: dos.find((c) => c !== tiraAmarillo) };
@@ -12,7 +12,7 @@ async function porTurnos(juego) {
 
 // El marcador, desde el punto de vista de un jugador: [los suyos, los del otro].
 async function marcador(juego, celular) {
-  const puntos = (await juego.puntos.textContent()).split('–').map(Number);
+  const puntos = (await juego.puntos.allTextContents()).map(Number);
   return celular.nombre === 'Celular 1' ? puntos : puntos.reverse();
 }
 
@@ -292,6 +292,8 @@ test.describe('Por turnos', () => {
     await expect(juego.turno).toHaveText(`Turno de ${tiraAmarillo.nombre}: tira el tejo amarillo`);
     await expect(tiraAmarillo.turno).toHaveText('Tu turno: tirá el tejo amarillo');
     await expect(otro.turno).toHaveText(`Turno de ${tiraAmarillo.nombre}: tira el tejo amarillo`);
+    await expect(tiraAmarillo.botonTirar).toBeVisible();
+    await expect(otro.botonTirar).toBeHidden(); // no le toca: no hay botón
     await tiraAmarillo.tirar(AMARILLO);
     await expect(juego.turno).toHaveText(`Turno de ${otro.nombre}: tira su tejo`);
     await expect(otro.turno).toHaveText('Tu turno: tirá tu tejo');
@@ -315,7 +317,7 @@ test.describe('Puntaje y mejor de 3', () => {
   test('El tejo más cercano al amarillo suma 1 punto', async ({ juego }) => {
     const { tiraAmarillo, otro } = await porTurnos(juego);
     await tiraAmarillo.tirar(AMARILLO);
-    await expect(juego.puntos).toHaveText('0 – 0');
+    await expect(juego.puntos).toHaveText(['0', '0']);
     // El rival tiene más tejos cerca, pero el más cercano de todos es del ganador.
     await juego.jugarPartida(otro);
     await expect(juego.resultado).toContainText(`${otro.nombre} ganó la partida`);
@@ -364,10 +366,133 @@ test.describe('Puntaje y mejor de 3', () => {
     await tiraAmarillo.tirar(AMARILLO);
     for (let i = 0; i < 16; i++) await (await juego.leToca()).tirar({ x: PISTA.x1 + 20, y: 400 });
     await expect(juego.resultado).toContainText('la partida se repite');
-    await expect(juego.puntos).toHaveText('0 – 0');
+    await expect(juego.puntos).toHaveText(['0', '0']);
     await juego.siguiente.click();
     expect(await juego.leToca()).toBe(tiraAmarillo);
     await expect(tiraAmarillo.turno).toHaveText('Tu turno: tirá el tejo amarillo');
+  });
+});
+
+test.describe('Nombres', () => {
+  test('Cada jugador escribe su nombre al entrar, y así lo muestran la PC y los celulares', async ({ juego }) => {
+    const { tiraAmarillo, otro } = await porTurnos(juego, ['Leandro', 'Sofi']);
+    await expect(juego.conectados).toHaveText(['Leandro', 'Sofi']);
+    await expect(juego.pc.locator('.player .name')).toHaveText(['Leandro', 'Sofi']);
+    await tiraAmarillo.tirar(AMARILLO);
+    await expect(juego.turno).toHaveText(`Turno de ${otro.nombre}: tira su tejo`);
+    await expect(tiraAmarillo.turno).toHaveText(`Turno de ${otro.nombre}: tira su tejo`);
+    await otro.tirar({ x: 200, y: 400 });
+    await expect(juego.masCercanos).toContainText([otro.nombre]);
+  });
+
+  test('El que no escribe su nombre se llama "Celular" y un número', async ({ juego }) => {
+    // El segundo ya se llama como le tocaría al tercero.
+    await juego.conectarCon(['   ', 'Celular 1'], 'Celular 3', ['', 'Celular 4']);
+    await expect(juego.conectados).toHaveText(['Celular 1', 'Celular 3', 'Celular 4']);
+  });
+
+  test('Si el nombre ya está usado, se le agrega un número', async ({ juego }) => {
+    const largo = 'Maximiliano Giménez.'; // 20 letras, el máximo: el número también entra
+    await juego.conectarCon('Sofi', ['Sofi', 'Sofi 2'], ['SOFI', 'SOFI 3'], largo, [largo, 'Maximiliano Giméne 2']);
+    await expect(juego.conectados).toHaveText(['Sofi', 'Sofi 2', 'SOFI 3', largo, 'Maximiliano Giméne 2']);
+  });
+
+  test('El nombre se muestra tal cual, aunque parezca código', async ({ juego }) => {
+    const codigo = '<b id=ay>Leo</b>';
+    const { tiraAmarillo, otro } = await porTurnos(juego, [codigo, 'Sofi']);
+    await tiraAmarillo.tirar(AMARILLO);
+    await otro.tirar({ x: 200, y: 400 });
+    await tiraAmarillo.tirar({ x: 200, y: 500 });
+    await expect(juego.conectados).toHaveText([codigo, 'Sofi']);
+    await expect(juego.pc.locator('.player .name')).toHaveText([codigo, 'Sofi']);
+    await expect(juego.masCercanos.locator('.name')).toHaveText([otro.nombre, tiraAmarillo.nombre]);
+    await expect(otro.tablero.locator('.name')).toHaveText([codigo, 'Sofi']);
+    for (const pagina of [juego.pc, otro.page, tiraAmarillo.page]) await expect(pagina.locator('#ay')).toHaveCount(0);
+  });
+
+  test('Al volver a la misma sala entra directo con su nombre, y en otra lo encuentra ya escrito', async ({ juego }) => {
+    const [celular] = await juego.conectarCon('Leandro', 'Sofi');
+    await celular.page.reload();
+    await expect(celular.page.locator('#status')).toContainText('Conectado como Leandro');
+    await celular.salir();
+    await celular.entrar(); // no lo vuelve a escribir
+    await expect(juego.conectados).toHaveText(['Leandro', 'Sofi']);
+
+    const otraPC = await celular.context.newPage();
+    await otraPC.goto('./');
+    await expect(otraPC.locator('#link')).toHaveAttribute('href', /room=[A-Z]{4}/);
+    await celular.page.goto(await otraPC.locator('#link').getAttribute('href'));
+    await expect(celular.page.getByLabel('¿Cómo te llamás?')).toHaveValue('Leandro');
+    await expect(otraPC.locator('#guests li:not(.empty)')).toHaveCount(0); // todavía no entró
+    await escribirNombre(celular.page, 'Lean');
+    await expect(otraPC.locator('#guests li:not(.empty)')).toHaveText(['Lean']);
+  });
+});
+
+test.describe('Marcador en el celular', () => {
+  test('Por turnos, todos los celulares muestran las partidas ganadas y los tejos que le quedan a cada uno', async ({ juego }) => {
+    const { tiraAmarillo, otro } = await porTurnos(juego, ['Leandro', 'Sofi']);
+    const [mira] = await juego.conectarCon('Martín');
+    const muestran = async (jugador, partidas, tejos) => {
+      for (const celular of [tiraAmarillo, otro, mira]) {
+        await expect(celular.tablero.locator('li')).toHaveCount(2);
+        await expect(celular.renglon(jugador).locator('.score')).toHaveText(String(partidas));
+        await expect(celular.renglon(jugador).locator('.discs .dot:not(.used)')).toHaveCount(tejos);
+      }
+    };
+    await tiraAmarillo.tirar(AMARILLO); // el amarillo no gasta un tejo
+    await muestran(tiraAmarillo, 0, 8);
+    await muestran(otro, 0, 8);
+    await juego.jugarPartida(otro);
+    await muestran(tiraAmarillo, 0, 0);
+    await muestran(otro, 1, 0);
+    await juego.siguiente.click();
+    await otro.tirar(AMARILLO);
+    for (const c of [tiraAmarillo, otro, tiraAmarillo]) await c.tirar({ x: 200, y: 450 });
+    await muestran(tiraAmarillo, 0, 6);
+    await muestran(otro, 1, 7);
+  });
+
+  test('En single player, el celular muestra los tejos que quedan, sin puntaje', async ({ juego }) => {
+    const [celular] = await juego.conectarCon('Leandro');
+    await expect(celular.tablero).toBeHidden(); // todavía no eligió el modo
+    await juego.tocarModo('Single player');
+    for (let quedan = 8; quedan >= 6; quedan--) {
+      await expect(celular.renglon(celular).locator('.discs .dot:not(.used)')).toHaveCount(quedan);
+      await expect(celular.renglon(celular).locator('.score')).toHaveText('');
+      await celular.tirar({ x: 200, y: 300 });
+    }
+  });
+});
+
+test.describe('¡Ganaste!', () => {
+  test('Al terminar el juego, solo el celular del que ganó dice "¡Ganaste!"', async ({ juego }) => {
+    const { tiraAmarillo, otro } = await porTurnos(juego);
+    const [mira] = await juego.conectar();
+    const nadie = async () => { for (const c of [tiraAmarillo, otro, mira]) await expect(c.ganaste).toBeHidden(); };
+    await tiraAmarillo.tirar(AMARILLO);
+    await juego.jugarPartida(otro);
+    await expect(otro.turno).toContainText('va ganando 1 a 0');
+    await nadie(); // ganó la partida, no el juego
+    await juego.siguiente.click();
+    await otro.tirar(AMARILLO);
+    await juego.jugarPartida(otro);
+    await expect(otro.ganaste).toBeVisible();
+    for (const c of [tiraAmarillo, mira]) {
+      await expect(c.turno).toContainText(`${otro.nombre} ganó el juego 2 a 0`);
+      await expect(c.ganaste).toBeHidden();
+    }
+    await juego.siguiente.click(); // juego nuevo
+    await juego.leToca();
+    await nadie();
+  });
+
+  test('En single player no aparece "¡Ganaste!"', async ({ juego }) => {
+    const [celular] = await juego.conectar();
+    await juego.tocarModo('Single player');
+    for (let i = 0; i < 8; i++) await celular.tirar({ x: 200, y: 300 });
+    await expect(celular.turno).toContainText('Fin de la partida. Ganó Celular 1');
+    await expect(celular.ganaste).toBeHidden();
   });
 });
 
