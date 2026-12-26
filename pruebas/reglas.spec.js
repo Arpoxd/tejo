@@ -1,6 +1,6 @@
 // Una prueba por regla del juego. Las reglas son de Leandro: https://trello.com/c/eIONya92
 // Si una falla, el juego dejó de cumplir esa regla: no cambies la prueba sin su OK.
-const { test, expect, PISTA, LIMITE_AMARILLO, AMARILLO } = require('./juego.js');
+const { test, expect, PISTA, LIMITE_AMARILLO, AMARILLO, SALIDA, ALCANCE } = require('./juego.js');
 
 // Dos celulares en un juego por turnos. Devuelve quién tira el amarillo y el otro.
 async function porTurnos(juego, nombres = ['', '']) {
@@ -167,6 +167,33 @@ test.describe('Tejo amarillo', () => {
       expect(y).toBeGreaterThan(PISTA.y0);
       expect(y).toBeLessThan(LIMITE_AMARILLO);
     }
+  });
+
+  test('En single player el amarillo cae solo donde un tiro puede llegar', async ({ juego }) => {
+    const [celular] = await juego.conectar();
+    const apuntado = await celular.page.evaluate(() => MAX_AIM); // grados: hasta dónde apunta el celular
+    const salieron = [];
+    // Los cuatro rincones del azar (el sorteo usa dos números) y 20 sorteos comunes.
+    for (const azar of [[0, 0], [0, 0.999999], [0.999999, 0], [0.999999, 0.999999], ...Array(20).fill(null)]) {
+      await juego.pc.evaluate((valores) => {
+        window.azarReal ??= Math.random;
+        let i = 0;
+        Math.random = valores ? () => valores[i++ % 2] : window.azarReal;
+      }, azar);
+      await juego.tocarModo('Por turnos'); // salir y volver a entrar tira otro amarillo
+      await expect.poll(() => juego.amarillo()).toBeNull();
+      await juego.tocarModo('Single player');
+      await expect.poll(() => juego.amarillo()).not.toBeNull();
+      const { x, y } = await juego.amarillo();
+      // Con 2 de margen: el lugar se mide en el dibujo.
+      const alcance = (SALIDA.y - y) * Math.tan((apuntado * Math.PI) / 180);
+      expect(Math.abs(x - SALIDA.x), `El amarillo en (${x}, ${y}) queda al costado de todo tiro`).toBeLessThan(alcance + 2);
+      expect(Math.hypot(x - SALIDA.x, SALIDA.y - y)).toBeLessThan(ALCANCE);
+      salieron.push(x);
+    }
+    // Donde los tiros llegan a todo el ancho, el amarillo también.
+    expect(Math.min(...salieron)).toBeLessThan(PISTA.x0 + 30);
+    expect(Math.max(...salieron)).toBeGreaterThan(PISTA.x1 - 30);
   });
 
   test('Por turnos, si el amarillo cae fuera de los dos últimos tercios, se repite el tiro', async ({ juego }) => {

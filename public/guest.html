@@ -174,7 +174,7 @@ const POWER_SOFT = 20;    // m/s²; cuanto más chico, antes se aplana la curva
 //   giro 12° → 3°   20° → 5°   48° → 11°   90° → 14°
 const AIM_DEADZONE = 4;   // grados de giro que no cuentan
 const AIM_SOFT = 40;      // grados de giro; cuanto más chico, más sensible
-const MAX_AIM = 14;       // grados de tiro como máximo
+// El tope de la dirección, MAX_AIM, está en net.js: la PC también lo usa.
 const FALLBACK_MS = 1500; // respaldo: tiempo apretado para fuerza 100%
 
 let connected = false;
