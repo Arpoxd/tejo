@@ -32,8 +32,8 @@ class Celular {
     Object.assign(this, { juego, context, nombre, escribe });
   }
 
-  // Escanear el QR: abre el link que muestra la PC. La primera vez pide el nombre.
-  // Al volver, el navegador es el mismo y tiene que entrar directo.
+  // Escanear el QR: abre el link que muestra la PC. Pide el nombre solo la primera vez que se usa
+  // ese navegador; después tiene que entrar directo.
   async entrar() {
     this.page = await this.context.newPage();
     await this.page.goto(await this.juego.pc.locator('#link').getAttribute('href'));

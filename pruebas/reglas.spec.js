@@ -1,6 +1,6 @@
 // Una prueba por regla del juego. Las reglas son de Leandro: https://trello.com/c/eIONya92
 // Si una falla, el juego dejó de cumplir esa regla: no cambies la prueba sin su OK.
-const { test, expect, escribirNombre, PISTA, LIMITE_AMARILLO, AMARILLO } = require('./juego.js');
+const { test, expect, PISTA, LIMITE_AMARILLO, AMARILLO } = require('./juego.js');
 
 // Dos celulares en un juego por turnos. Devuelve quién tira el amarillo y el otro.
 async function porTurnos(juego, nombres = ['', '']) {
@@ -410,7 +410,7 @@ test.describe('Nombres', () => {
     for (const pagina of [juego.pc, otro.page, tiraAmarillo.page]) await expect(pagina.locator('#ay')).toHaveCount(0);
   });
 
-  test('Al volver a la misma sala entra directo con su nombre, y en otra lo encuentra ya escrito', async ({ juego }) => {
+  test('Con el nombre guardado entra directo, en la misma sala y en una nueva', async ({ juego }) => {
     const [celular] = await juego.conectarCon('Leandro', 'Sofi');
     await celular.page.reload();
     await expect(celular.page.locator('#status')).toContainText('Conectado como Leandro');
@@ -422,10 +422,57 @@ test.describe('Nombres', () => {
     await otraPC.goto('./');
     await expect(otraPC.locator('#link')).toHaveAttribute('href', /room=[A-Z]{4}/);
     await celular.page.goto(await otraPC.locator('#link').getAttribute('href'));
-    await expect(celular.page.getByLabel('¿Cómo te llamás?')).toHaveValue('Leandro');
-    await expect(otraPC.locator('#guests li:not(.empty)')).toHaveCount(0); // todavía no entró
-    await escribirNombre(celular.page, 'Lean');
-    await expect(otraPC.locator('#guests li:not(.empty)')).toHaveText(['Lean']);
+    await expect(otraPC.locator('#guests li:not(.empty)')).toHaveText(['Leandro']);
+    await expect(celular.page.getByLabel('¿Cómo te llamás?')).toBeHidden();
+  });
+
+  test('"Cambiar nombre" lo cambia en la PC y en los celulares en medio de una partida, sin perder el turno ni los tejos', async ({ juego }) => {
+    const { tiraAmarillo, otro } = await porTurnos(juego, ['Leandro', 'Sofi']);
+    await tiraAmarillo.tirar(AMARILLO);
+    await otro.tirar({ x: 200, y: 400 });
+    const color = () => juego.tarjeta(otro).locator('h2 .dot').evaluate((e) => getComputedStyle(e).backgroundColor);
+    const antes = await color();
+
+    // Los avisos de la PC que llegan mientras escribe no le cierran el formulario.
+    await otro.page.getByRole('button', { name: 'Cambiar nombre' }).click();
+    await expect(otro.page.getByLabel('¿Cómo te llamás?')).toHaveValue(otro.nombre);
+    await otro.page.getByLabel('¿Cómo te llamás?').fill('Martín');
+    await tiraAmarillo.tirar({ x: 200, y: 600 });
+    await expect(otro.page.getByLabel('¿Cómo te llamás?')).toHaveValue('Martín');
+    await otro.page.getByRole('button', { name: 'Guardar' }).click();
+
+    const nombres = ['Leandro', 'Sofi'].map((n) => (n === otro.nombre ? 'Martín' : n));
+    otro.nombre = 'Martín';
+    await expect(otro.page.locator('#status')).toContainText('Conectado como Martín');
+    await expect(juego.conectados).toHaveText(nombres);
+    await expect(juego.pc.locator('.player .name')).toHaveText(nombres);
+    await expect(juego.masCercanos.locator('.name')).toHaveText(['Martín', tiraAmarillo.nombre]);
+    await expect(juego.turno).toHaveText('Turno de Martín: tira su tejo');
+    await expect(tiraAmarillo.turno).toHaveText('Turno de Martín: tira su tejo');
+    await expect(tiraAmarillo.tablero.locator('.name')).toHaveText(nombres);
+    await expect(juego.disponibles(otro)).toHaveCount(7);
+    expect(await color()).toBe(antes);
+    await otro.tirar({ x: 200, y: 450 }); // sigue siendo su turno
+
+    await juego.pc.reload(); // y la PC lo sigue conociendo por el nombre nuevo
+    await expect(juego.conectados.filter({ hasText: 'Martín' })).toHaveCount(1);
+  });
+
+  test('Al cambiar el nombre se puede cancelar, y el propio no cuenta como repetido', async ({ juego }) => {
+    const [leandro] = await juego.conectarCon('Leandro', 'Sofi');
+    const cambiar = async (nombre, boton) => {
+      await leandro.page.getByRole('button', { name: 'Cambiar nombre' }).click();
+      await leandro.page.getByLabel('¿Cómo te llamás?').fill(nombre);
+      await leandro.page.getByRole('button', { name: boton }).click();
+    };
+    await cambiar('Martín', 'Cancelar');
+    await expect(leandro.page.locator('#status')).toContainText('Conectado como Leandro');
+    await cambiar('LEANDRO', 'Guardar');
+    await expect(juego.conectados).toHaveText(['LEANDRO', 'Sofi']); // tampoco quedó Martín
+    await cambiar('Sofi', 'Guardar');
+    await expect(juego.conectados).toHaveText(['Sofi 2', 'Sofi']);
+    await cambiar('', 'Guardar');
+    await expect(juego.conectados).toHaveText(['Celular 1', 'Sofi']);
   });
 
   test('El nombre queda guardado en el celular: vuelve con él aunque la PC ya no lo recuerde', async ({ juego }) => {

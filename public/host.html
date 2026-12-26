@@ -167,7 +167,7 @@ const TEJO_R = 14, TARGET_R = 20, FLIGHT_MS = 900; // el aro blanco es parte del
 const ctx = $('canvas').getContext('2d');
 let room = sessionStorage.getItem('host-room'); // se recupera la sala si se recarga la página
 let key = sessionStorage.getItem('host-key');   // clave de esa sala: sin ella el servidor no la devuelve
-const players = []; // { id, name, color, online }, por orden de llegada. Quien se va queda, para recuperar su lugar si vuelve.
+const players = []; // { id, typed (el nombre que escribió), name (cómo se muestra), color, online }, por orden de llegada. Quien se va queda, para recuperar su lugar si vuelve.
 let mode = null;    // 'single' o 'turns'; null mientras no se elige
 let solo;           // en single player, el que tira: no cambia hasta la partida siguiente
 let match;          // juego por turnos: { duel: [jugador, jugador], score: [0, 0], thrower: índice de quien tira el amarillo }
@@ -203,14 +203,22 @@ const net = connect({
     } else if (msg.type === 'guest-join') {
       let p = players.find((q) => q.id === msg.id);
       if (!p) {
-        p = { id: msg.id, name: freeName(msg.name), color: newColor() };
+        p = { id: msg.id, color: newColor() };
         players.push(p);
       }
+      setName(p, msg.name); // también si volvió con otro
       p.online = true;
       net.send({ type: 'msg', to: p.id, data: { type: 'welcome', name: p.name, color: p.color } });
       notify(`Se conectó ${p.name}`);
       if (mode === 'turns' && !match) startMatch();
       if (mode === 'single' && !solo) solo = p;
+      update();
+    } else if (msg.type === 'guest-name') {
+      const p = players.find((q) => q.id === msg.id);
+      const before = p.name;
+      setName(p, msg.name);
+      net.send({ type: 'msg', to: p.id, data: { type: 'welcome', name: p.name, color: p.color } });
+      if (p.name !== before) notify(`${before} ahora se llama ${p.name}`);
       update();
     } else if (msg.type === 'guest-leave') {
       const p = players.find((q) => q.id === msg.id);
@@ -234,11 +242,19 @@ const net = connect({
   },
 });
 
+// Le pone el nombre que escribió, también a los tejos que ya tiró. Si escribió el mismo de antes, no cambia nada.
+function setName(p, typed) {
+  if (p.typed === typed) return;
+  p.typed = typed;
+  p.name = freeName(p, typed);
+  for (const t of [...landed, flying]) if (t?.id === p.id) t.name = p.name;
+}
+
 // El nombre que escribió, o "Celular N". Si ya lo usa otro jugador, le agrega un número: "Sofi 2".
-function freeName(typed) {
-  const taken = (name) => players.some((p) => p.name.toLowerCase() === name.toLowerCase()); // en pantalla van en mayúsculas
+function freeName(p, typed) {
+  const taken = (name) => players.some((q) => q !== p && q.name.toLowerCase() === name.toLowerCase()); // en pantalla van en mayúsculas
   if (!typed) {
-    let n = players.length + 1;
+    let n = players.indexOf(p) + 1;
     while (taken(`Celular ${n}`)) n++;
     return `Celular ${n}`;
   }

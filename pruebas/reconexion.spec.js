@@ -115,6 +115,21 @@ test.describe('Reconexión', () => {
     await expect(pc.locator('#link')).toHaveAttribute('href', url);
   });
 
+  test('Si la PC se corta mientras el celular cambia su nombre, al volver lo muestra con el nuevo', async ({ abrir, pc }) => {
+    const celular = await abrir(await link(pc));
+    await escribirNombre(celular, 'Leandro');
+    await expect(estado(celular)).toContainText('Conectado como Leandro');
+    await celular.getByRole('button', { name: 'Cambiar nombre' }).click();
+    await celular.getByLabel('¿Cómo te llamás?').fill('Martín');
+    await desconectarPC(pc);
+    await expect(estado(celular)).toContainText('La pantalla se desconectó');
+    await celular.getByRole('button', { name: 'Guardar' }).click();
+    await expect(estado(celular)).toBeVisible(); // cerró el formulario y sigue esperando a la PC
+    await pc.clock.resume();
+    await expect(estado(celular)).toContainText('Conectado como Martín');
+    await expect(pc.locator('#guests li')).toHaveText(['Martín']);
+  });
+
   test('Sin la sala, el celular pregunta cada vez menos, hasta cada 15 segundos, y empieza de nuevo después de entrar', async ({ servidor, abrir, pc }) => {
     const celular = await abrir();
     await pausar(celular);
