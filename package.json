@@ -4,10 +4,14 @@
   "description": "Prototipo: pantalla (host) y celulares (guests) conectados por WebSocket",
   "main": "server.js",
   "scripts": {
-    "start": "node server.js"
+    "start": "node server.js",
+    "test": "playwright test -c pruebas"
   },
   "dependencies": {
     "qrcode": "^1.5.4",
     "ws": "^8.23.4"
+  },
+  "devDependencies": {
+    "@playwright/test": "^1.66.1"
   }
 }
