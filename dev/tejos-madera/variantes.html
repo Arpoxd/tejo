@@ -1,0 +1,81 @@
+<!doctype html>
+<html lang="es">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>Tejo · Variantes de tejos</title>
+<style>
+  body { margin: 0; padding: 24px; background: #1b1f24; color: #eef1f4; font: 16px/1.4 system-ui, sans-serif; }
+  h1 { margin: 0 0 4px; font-size: 24px; }
+  h2 { margin: 28px 0 10px; font-size: 18px; }
+  h3 { margin: 14px 0 6px; font-size: 15px; color: #ffd166; }
+  p { margin: 0; color: #9aa4ae; }
+  a { color: #4cc9f0; }
+  #close canvas { display: block; width: 100%; max-width: 1200px; border-radius: 10px; }
+  #court { display: flex; flex-wrap: wrap; gap: 24px; }
+  #court canvas { display: block; border-radius: 6px; }
+</style>
+</head>
+<body>
+<h1>Tres variantes de tejos</h1>
+<p>Los colores son los del juego. <a href=".">← Volver a la pantalla con los choques</a></p>
+<h2>De cerca</h2>
+<div id="close"></div>
+<h2>En la pista, al tamaño en que se ven en esta pantalla</h2>
+<div id="court"></div>
+<script>/* JUEGO */</script>
+<script>
+// La pista de madera, redibujada con más resolución para que no salga borrosa al ampliar.
+const SHARP = 5;
+const plain = newCanvas;
+newCanvas = (w, h) => {
+  const [c, g] = plain(w * SHARP, h * SHARP);
+  g.scale(SHARP, SHARP);
+  return [c, g];
+};
+const court = drawCourt();
+
+// Un recorte de la pista, desde (x, y) y de w × h unidades, con `zoom` píxeles de resolución por unidad.
+function crop(x, y, w, h, zoom) {
+  const canvas = document.createElement('canvas');
+  const k = zoom * devicePixelRatio;
+  canvas.width = w * k;
+  canvas.height = h * k;
+  const g = canvas.getContext('2d');
+  g.drawImage(court, x * SHARP, y * SHARP, w * SHARP, h * SHARP, 0, 0, w * k, h * k);
+  g.scale(k, k);
+  g.translate(-x, -y);
+  return [canvas, g];
+}
+
+function place(g, discs, variant) {
+  const size = (color) => (color === YELLOW ? TARGET_R + 4 : TEJO_R);
+  for (const [x, y, color] of discs) drawShadow(g, x, y, size(color));
+  for (const [x, y, color] of discs) drawTejo(g, x, y, size(color), color, variant);
+}
+
+const [red, blue, green, white, purple, black, sky, pink] = COLORS;
+// De cerca: el amarillo y los 8 colores, sobre la madera.
+const row = [YELLOW, ...COLORS].map((color, i) => [62 + i * 34.5, 120, color]);
+// En la pista: un montón alrededor del amarillo, con blanco, negro y varios que se tocan.
+const pile = [
+  [200, 150, YELLOW], [234, 150, white], [172, 133, red], [184, 180, blue], [214, 180, black], [261, 165, green],
+  [128, 214, white], [156, 214, pink], [281, 122, purple], [99, 130, sky], [318, 240, black], [246, 242, red],
+];
+
+const scale = (innerHeight - 32) / 1000; // la pantalla del juego muestra la pista a lo alto de la ventana
+for (const [key, name] of Object.entries(VARIANTS)) {
+  const [close, c] = crop(40, 97, 320, 46, 3.75);
+  place(c, row, key);
+  const [small, s] = crop(0, 30, 400, 260, scale);
+  small.style.width = `${400 * scale}px`;
+  place(s, pile, key);
+  for (const [box, canvas] of [['close', close], ['court', small]]) {
+    const div = document.createElement('div');
+    div.append(Object.assign(document.createElement('h3'), { textContent: name }), canvas);
+    document.getElementById(box).append(div);
+  }
+}
+</script>
+</body>
+</html>
