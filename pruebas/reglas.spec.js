@@ -170,8 +170,9 @@ test.describe('Tejo amarillo', () => {
   });
 
   test('En single player el amarillo cae solo donde un tiro puede llegar', async ({ juego }) => {
-    const [celular] = await juego.conectar();
-    const apuntado = await celular.page.evaluate(() => MAX_AIM); // grados: hasta dónde apunta el celular
+    await juego.conectar();
+    const apuntado = 14; // grados: hasta dónde apunta el celular. Escrito acá para que un cambio en el juego se note.
+    const alBorde = SALIDA.x - PISTA.x0 - 20; // lo más al costado que entra el amarillo, de radio 20
     const salieron = [];
     // Los cuatro rincones del azar (el sorteo usa dos números) y 20 sorteos comunes.
     for (const azar of [[0, 0], [0, 0.999999], [0.999999, 0], [0.999999, 0.999999], ...Array(20).fill(null)]) {
@@ -189,11 +190,16 @@ test.describe('Tejo amarillo', () => {
       const alcance = (SALIDA.y - y) * Math.tan((apuntado * Math.PI) / 180);
       expect(Math.abs(x - SALIDA.x), `El amarillo en (${x}, ${y}) queda al costado de todo tiro`).toBeLessThan(alcance + 2);
       expect(Math.hypot(x - SALIDA.x, SALIDA.y - y)).toBeLessThan(ALCANCE);
-      salieron.push(x);
+      // En un rincón del azar llega al costado hasta donde puede: el tope de los tiros o el borde.
+      if (azar) expect(Math.abs(x - SALIDA.x), `El amarillo en (${x}, ${y}) no llega al límite`).toBeGreaterThan(Math.min(alcance, alBorde) - 5);
+      salieron.push({ x, y });
     }
-    // Donde los tiros llegan a todo el ancho, el amarillo también.
-    expect(Math.min(...salieron)).toBeLessThan(PISTA.x0 + 30);
-    expect(Math.max(...salieron)).toBeGreaterThan(PISTA.x1 - 30);
+    // Usa toda su zona, de punta a punta: desde el fondo hasta donde empieza, y donde se llega, todo el ancho.
+    const xs = salieron.map((p) => p.x), ys = salieron.map((p) => p.y);
+    expect(Math.min(...ys)).toBeLessThan(PISTA.y0 + 30);
+    expect(Math.max(...ys)).toBeGreaterThan(LIMITE_AMARILLO - 30);
+    expect(Math.min(...xs)).toBeLessThan(PISTA.x0 + 30);
+    expect(Math.max(...xs)).toBeGreaterThan(PISTA.x1 - 30);
   });
 
   test('Por turnos, si el amarillo cae fuera de los dos últimos tercios, se repite el tiro', async ({ juego }) => {
