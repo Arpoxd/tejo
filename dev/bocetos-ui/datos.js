@@ -1,6 +1,6 @@
 // Datos de ejemplo de los bocetos y el dibujo de la pista.
-// El dibujo está copiado sin cambios de dev/pista-madera/dibujo.js (commit 136bbaa).
-const LANE = { x0: 40, x1: 360, y0: 40, y1: 960 };
+// El dibujo está copiado sin cambios de dev/pista-madera/dibujo.js (commit 92f0d3e).
+const LANE = { x0: 20, x1: 380, y0: 40, y1: 960 };
 const ZONE_Y = LANE.y0 + (LANE.y1 - LANE.y0) * 2 / 3;
 const START = { x: 200, y: 920 };
 const CM = 2, TEJO_R = 14, TARGET_R = 16, YELLOW = '#ffd166';
@@ -10,7 +10,7 @@ const WOOD_TONES = {
   miel: ['#b67c38', '#ae7433', '#bd8440', '#a86f30', '#b87f3b'],
   clara: ['#d6a963', '#cfa05a', '#dcb06c', '#c99a54', '#d8ab67'],
 };
-const PLANK_W = 20, BORDER = 18; // ancho de cada tira y del borde verde, en unidades del canvas
+const PLANK_W = 20, BORDER = 10; // ancho de cada tira y del borde verde, en unidades del canvas
 
 // Números "al azar" que salen siempre iguales: la madera y el pasto no cambian al recargar.
 const seeded = (seed) => () => (seed = (seed * 16807) % 2147483647) / 2147483647;
@@ -56,8 +56,8 @@ function drawCourt() {
   // Borde verde, con sombra sobre el pasto.
   c.save();
   c.shadowColor = '#000a';
-  c.shadowBlur = 16;
-  c.shadowOffsetY = 5;
+  c.shadowBlur = 10; // entra en los 10 que quedan hasta el borde del canvas
+  c.shadowOffsetY = 4;
   c.fillStyle = '#0f6b3c';
   c.beginPath(); c.roundRect(LANE.x0 - BORDER, LANE.y0 - BORDER, w + 2 * BORDER, h + 2 * BORDER, 10); c.fill();
   c.restore();
