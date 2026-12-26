@@ -8,8 +8,8 @@
   * { box-sizing: border-box; }
   html, body { margin: 0; height: 100%; background: #1b1f24; color: #eef1f4; font: 16px/1.4 system-ui, sans-serif; }
   body { display: flex; }
-  #left { flex: 1; display: flex; align-items: center; justify-content: center; padding: 16px; min-width: 0; background: #2f5d3a; }
-  canvas { height: 100%; max-width: 100%; aspect-ratio: 2 / 5; border-radius: 10px; box-shadow: 0 8px 30px #0008; }
+  #left { flex: 1; display: flex; align-items: center; justify-content: center; padding: 16px; min-width: 0; }
+  canvas { height: 100%; max-width: 100%; aspect-ratio: 2 / 5; }
   #right { flex: 1; display: flex; flex-direction: column; gap: 18px; padding: 28px; overflow-y: auto; }
   h1 { margin: 0; font-size: 26px; }
   h2 { margin: 0 0 8px; font-size: 13px; text-transform: uppercase; letter-spacing: 1px; color: #9aa4ae; }
@@ -126,7 +126,7 @@ const YELLOW = '#ffd166';               // reservado para el tejo especial
 const COLORS = ['#e63946', '#2f6bff', '#06d6a0', '#ffffff', '#9b5de5', '#1d2127', '#4cc9f0', '#ff8fd8'];
 
 // Pista vista desde arriba, en unidades del canvas (400 × 1000).
-const LANE = { x0: 40, x1: 360, y0: 40, y1: 960 };
+const LANE = { x0: 20, x1: 380, y0: 40, y1: 960 };
 const ZONE_Y = LANE.y0 + (LANE.y1 - LANE.y0) * 2 / 3; // el amarillo vale en los dos últimos tercios: de y0 a acá
 const START = { x: 200, y: 920 };       // de dónde sale el tejo
 const MAX_DIST = 900;                   // distancia con fuerza 1
@@ -358,27 +358,115 @@ const fmt = (cm) => (cm < 100 ? `${Math.round(cm)} cm` : `${(cm / 100).toFixed(2
 
 // ---- Dibujo ----
 
+const WOOD_TONES = ['#b67c38', '#ae7433', '#bd8440', '#a86f30', '#b87f3b'];
+const PLANK_W = 20, BORDER = 10; // ancho de cada tira y del borde verde, en unidades del canvas
+
+// Números "al azar" que salen siempre iguales: la madera y el pasto no cambian al recargar.
+const seeded = (seed) => () => (seed = (seed * 16807) % 2147483647) / 2147483647;
+
+function newCanvas(w, h) {
+  const c = document.createElement('canvas');
+  c.width = w;
+  c.height = h;
+  return [c, c.getContext('2d')];
+}
+
+// Baldosa de pasto que se repite sin costuras: va de fondo en toda la mitad izquierda.
+function grassTile(size) {
+  const [tile, g] = newCanvas(size, size);
+  const rnd = seeded(7);
+  g.fillStyle = '#4a7c2f';
+  g.fillRect(0, 0, size, size);
+  g.lineCap = 'round';
+  const greens = ['#3b6a24', '#568c35', '#659a3d', '#437529', '#76a847'];
+  for (let i = 0; i < 2600; i++) {
+    const x = rnd() * size, y = rnd() * size, dx = (rnd() - 0.5) * 5, dy = -3 - rnd() * 6;
+    g.strokeStyle = greens[Math.floor(rnd() * greens.length)];
+    g.lineWidth = 1 + rnd();
+    // Las briznas que salen por un lado entran por el otro.
+    for (const ox of [-size, 0, size]) for (const oy of [-size, 0, size]) {
+      g.beginPath(); g.moveTo(x + ox, y + oy); g.lineTo(x + ox + dx, y + oy + dy); g.stroke();
+    }
+  }
+  return tile;
+}
+
+// La pista no cambia: se dibuja una sola vez y en cada cuadro se copia.
+function drawCourt() {
+  const [court, c] = newCanvas(400, 1000);
+  const rnd = seeded(11);
+  const w = LANE.x1 - LANE.x0, h = LANE.y1 - LANE.y0;
+  const line = (x0, y0, x1, y1, color, width = 1) => {
+    c.strokeStyle = color;
+    c.lineWidth = width;
+    c.beginPath(); c.moveTo(x0, y0); c.lineTo(x1, y1); c.stroke();
+  };
+
+  // Borde verde, con sombra sobre el pasto.
+  c.save();
+  c.shadowColor = '#000a';
+  c.shadowBlur = 10; // entra en los 10 que quedan hasta el borde del canvas
+  c.shadowOffsetY = 4;
+  c.fillStyle = '#0f6b3c';
+  c.beginPath(); c.roundRect(LANE.x0 - BORDER, LANE.y0 - BORDER, w + 2 * BORDER, h + 2 * BORDER, 10); c.fill();
+  c.restore();
+  c.lineWidth = 2;
+  c.strokeStyle = '#d9f2d055';
+  c.beginPath(); c.roundRect(LANE.x0 - BORDER + 1.5, LANE.y0 - BORDER + 1.5, w + 2 * BORDER - 3, h + 2 * BORDER - 3, 9); c.stroke();
+
+  // Tiras de madera a lo largo, con las juntas cortadas a distintas alturas.
+  c.save();
+  c.beginPath(); c.rect(LANE.x0, LANE.y0, w, h); c.clip();
+  for (let x = LANE.x0; x < LANE.x1; x += PLANK_W) {
+    for (let y = LANE.y0 - rnd() * 200; y < LANE.y1;) {
+      const len = 130 + rnd() * 190;
+      c.fillStyle = WOOD_TONES[Math.floor(rnd() * WOOD_TONES.length)];
+      c.fillRect(x, y, PLANK_W, len);
+      // Vetas
+      for (let i = 0; i < 4; i++) {
+        const vx = x + 2 + rnd() * (PLANK_W - 4), bend = (rnd() - 0.5) * 5;
+        c.strokeStyle = rnd() < 0.7 ? '#4a280b26' : '#ffe6b824';
+        c.lineWidth = 0.6 + rnd();
+        c.beginPath(); c.moveTo(vx, y); c.quadraticCurveTo(vx + bend, y + len / 2, vx - bend / 3, y + len); c.stroke();
+      }
+      line(x, y + 0.5, x + PLANK_W, y + 0.5, '#3b200866');
+      y += len;
+    }
+    line(x + 0.5, LANE.y0, x + 0.5, LANE.y1, '#3b200855');
+    line(x + 1.5, LANE.y0, x + 1.5, LANE.y1, '#ffefcf22');
+  }
+  // Brillo del barniz
+  const shine = c.createLinearGradient(LANE.x0, LANE.y0, LANE.x1, LANE.y0 + h * 0.55);
+  for (const [stop, color] of [[0.15, '#fff0'], [0.4, '#ffffff1c'], [0.65, '#fff0']]) shine.addColorStop(stop, color);
+  c.fillStyle = shine;
+  c.fillRect(LANE.x0, LANE.y0, w, h);
+  c.restore();
+  c.strokeStyle = '#0006';
+  c.lineWidth = 2;
+  c.strokeRect(LANE.x0, LANE.y0, w, h);
+
+  // Límite de la zona del amarillo y línea de lanzamiento, pintadas de blanco.
+  for (const [y, width, color] of [[ZONE_Y, 3, '#fffffff0'], [START.y - 30, 5, '#fff']]) {
+    c.setLineDash([10, 10]);
+    line(LANE.x0, y + 1.5, LANE.x1, y + 1.5, '#0007', width);
+    line(LANE.x0, y, LANE.x1, y, color, width);
+  }
+  return court;
+}
+
+const court = drawCourt();
+$('left').style.background = `url(${grassTile(240).toDataURL()})`;
+
 function draw(now) {
-  ctx.fillStyle = '#2f5d3a';
-  ctx.fillRect(0, 0, 400, 1000);
-  ctx.fillStyle = '#a07850';
-  ctx.fillRect(LANE.x0, LANE.y0, LANE.x1 - LANE.x0, LANE.y1 - LANE.y0);
-  // Límite de la zona del amarillo y línea de lanzamiento
-  ctx.strokeStyle = '#f3ead855';
-  ctx.lineWidth = 2;
-  ctx.setLineDash([10, 10]);
-  ctx.beginPath(); ctx.moveTo(LANE.x0, ZONE_Y); ctx.lineTo(LANE.x1, ZONE_Y); ctx.stroke();
-  ctx.strokeStyle = '#f3ead8';
-  ctx.lineWidth = 4;
-  ctx.beginPath(); ctx.moveTo(LANE.x0, START.y - 30); ctx.lineTo(LANE.x1, START.y - 30); ctx.stroke();
-  ctx.setLineDash([]);
+  ctx.clearRect(0, 0, 400, 1000);
+  ctx.drawImage(court, 0, 0);
 
   if (target) disc(target.x, target.y, TARGET_R, YELLOW);
-  if (missed) disc(missed.x, missed.y, TARGET_R, YELLOW, 0.35);
+  if (missed) disc(missed.x, missed.y, TARGET_R, YELLOW, 0.45);
 
   const top = ranking();
   for (const t of landed) {
-    disc(t.x, t.y, TEJO_R, t.color, t.inLane ? 1 : 0.35);
+    disc(t.x, t.y, TEJO_R, t.color, t.inLane ? 1 : 0.5);
     const pos = top.indexOf(t);
     if (pos >= 0) label(t.x, t.y, pos + 1);
   }
@@ -392,7 +480,7 @@ function draw(now) {
     const h = Math.sin(Math.PI * k) * (0.4 + t.power);
     ctx.fillStyle = '#0000004d';
     ctx.beginPath(); ctx.ellipse(x + h * 26, y + h * 26, r, r * 0.8, 0, 0, Math.PI * 2); ctx.fill();
-    disc(x, y, r * (1 + h * 0.8), t.color);
+    disc(x, y, r * (1 + h * 0.8), t.color, 1, false);
     if (k >= 1) land();
   } else {
     // El tejo que hay que tirar espera en la línea de lanzamiento.
@@ -402,14 +490,44 @@ function draw(now) {
   requestAnimationFrame(draw);
 }
 
-function disc(x, y, r, color, alpha = 1) {
+function circle(x, y, r) {
+  ctx.beginPath(); ctx.arc(x, y, r, 0, Math.PI * 2);
+}
+
+// El amarillo se reconoce también sin el color: tiene una estrella y un aro blanco.
+function disc(x, y, r, color, alpha = 1, resting = true) {
   ctx.globalAlpha = alpha;
+  if (resting) { // sombra de apoyo sobre la madera
+    ctx.fillStyle = '#0005';
+    circle(x + 2, y + 4, r + 1); ctx.fill();
+  }
+  if (color === YELLOW) {
+    ctx.strokeStyle = '#17110a';
+    ctx.lineWidth = 7;
+    circle(x, y, r + 2); ctx.stroke();
+    ctx.strokeStyle = '#fff';
+    ctx.lineWidth = 3;
+    circle(x, y, r + 2); ctx.stroke();
+  }
   ctx.fillStyle = color;
-  ctx.strokeStyle = '#0009';
+  ctx.strokeStyle = '#17110a';
   ctx.lineWidth = 3;
-  ctx.beginPath(); ctx.arc(x, y, r, 0, Math.PI * 2); ctx.fill(); ctx.stroke();
-  ctx.fillStyle = '#fff6';
-  ctx.beginPath(); ctx.arc(x - r * 0.3, y - r * 0.3, r * 0.3, 0, Math.PI * 2); ctx.fill();
+  circle(x, y, r); ctx.fill(); ctx.stroke();
+  if (color === YELLOW) {
+    ctx.fillStyle = '#4a3000';
+    ctx.beginPath();
+    for (let i = 0; i < 10; i++) {
+      const a = (i * Math.PI) / 5 - Math.PI / 2, d = r * (i % 2 ? 0.29 : 0.66);
+      ctx.lineTo(x + Math.cos(a) * d, y + Math.sin(a) * d);
+    }
+    ctx.fill();
+  } else {
+    ctx.strokeStyle = '#ffffff80';
+    ctx.lineWidth = 1.5;
+    circle(x, y, r - 3.5); ctx.stroke();
+    ctx.fillStyle = '#fff6';
+    circle(x - r * 0.3, y - r * 0.3, r * 0.3); ctx.fill();
+  }
   ctx.globalAlpha = 1;
 }
 
