@@ -57,7 +57,7 @@ function simulated(n) {
     socket.onopen = () => send({ type: 'join', room: hostPage('#room').textContent, id, name });
     socket.onmessage = (e) => {
       const msg = JSON.parse(e.data);
-      if (msg.type === 'error') socket.close(); // la pantalla todavía no volvió: reintenta
+      if (msg.type === 'error' || msg.type === 'waiting') socket.close(); // la pantalla todavía no volvió: reintenta
       if (msg.type === 'joined') joined = true;
       if (msg.type === 'msg' && msg.data.type === 'turn') {
         turn = msg.data;

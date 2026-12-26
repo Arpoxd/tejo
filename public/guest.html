@@ -293,6 +293,7 @@ if (!room) {
     onMessage(msg) {
       // Solo si no existe la sala. Durante la reserva el servidor avisa al volver la PC.
       if (msg.type === 'waiting') {
+        setStatus('Esperando a la pantalla… Si no vuelve, escaneá el QR de nuevo.');
         retryJoin = setTimeout(() => net.send(join), delay);
         delay = Math.min(delay * 2, 15000);
       } else if (msg.type === 'joined') delay = 1000;
