@@ -78,18 +78,21 @@ function separate(discs) {
         a.hit = b.hit = true;
       }
     }
-    for (const d of discs) if (d.yellow && d.hit) keepOnBoard(d);
+    // Volver al borde puede crear un contacto que no existía al revisar los pares.
+    for (const d of discs) if (d.yellow && d.hit && keepOnBoard(d)) touching = true;
     if (!touching) return;
   }
 }
 
-// El amarillo rebota en el borde verde y no sale.
+// El amarillo rebota en el borde verde. Devuelve si se corrigió su posición.
 function keepOnBoard(d) {
   const x = clamp(d.x, LANE.x0 + d.r, LANE.x1 - d.r), y = clamp(d.y, LANE.y0 + d.r, LANE.y1 - d.r);
+  if (x === d.x && y === d.y) return false;
   if (x !== d.x && (x - d.x) * d.vx < 0) d.vx *= -WALL_BOUNCE;
   if (y !== d.y && (y - d.y) * d.vy < 0) d.vy *= -WALL_BOUNCE;
   d.x = x;
   d.y = y;
+  return true;
 }
 
 const moving = (discs) => discs.some((d) => d.vx || d.vy || (d.out && !(d.fall >= 1)));

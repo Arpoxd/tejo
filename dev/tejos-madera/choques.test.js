@@ -7,9 +7,22 @@ const { game } = require('./maqueta.js');
 // Las medidas y la física tal como quedan en la página de la maqueta (con su ancho de pista).
 const html = game(new URLSearchParams());
 const cut = (from, to) => html.slice(html.indexOf(from), html.indexOf(to));
-const { LANE, START, MAX_DIST, TEJO_R, YELLOW_R, tune, startSlide, stepDiscs, separate, moving } = vm.runInNewContext(
+const context = vm.createContext();
+const { LANE, START, MAX_DIST, TEJO_R, YELLOW_R, ZONE_Y, CM, tune, startSlide, stepDiscs, separate, moving } = vm.runInContext(
   cut('const TEJOS', 'const ctx') + cut('// ---- Choques', '// ---- Tejos de madera') +
-  ';({ LANE, START, MAX_DIST, TEJO_R, YELLOW_R, tune, startSlide, stepDiscs, separate, moving })');
+  ';({ LANE, START, MAX_DIST, TEJO_R, YELLOW_R, ZONE_Y, CM, tune, startSlide, stepDiscs, separate, moving })', context);
+
+// Ejecuta el cierre del tiro de la maqueta sin dibujar ni enviar mensajes a los celulares.
+const playShot = vm.runInContext(`(target, landed, to) => {
+  const mode = 'single', update = () => {};
+  let flying = { to, color: COLORS[0] };
+  ${cut('function land()', 'const fmt =')}
+  ${cut('let slide = null;', 'function drawMoved()')}
+  startSliding(flying, 0);
+  for (let now = 50; slide && now <= 10000; now += 50) advance(now);
+  if (slide) throw Error('el tiro no terminó');
+  return { target, ranking: ranking() };
+}`, context);
 
 // Los extremos y el valor inicial de las dos barras de la maqueta.
 const SETTINGS = [0.05, 0.2, 0.45].flatMap((slide) => [0.4, 1, 2].map((push) => ({ slide, push })));
@@ -73,6 +86,17 @@ test('los tejos nunca quedan encimados, ni siquiera mientras se mueven', () => {
   });
 });
 
+test('el rebote separa al amarillo del vecino en el mismo paso', () => {
+  const edge = LANE.y0 + YELLOW_R;
+  const y = yellowAt(START.x, edge - 0.2);
+  y.hit = true;
+  y.vy = -100;
+  const other = still(y.x, edge + YELLOW_R + TEJO_R - 0.1);
+  separate([y, other]);
+  assert.ok(other.y - y.y > YELLOW_R + TEJO_R - 0.05);
+  assert.ok(y.y >= edge && y.vy > 0);
+});
+
 test('el amarillo golpeado rebota en el borde y no sale de la pista', () => {
   let againstEdge = 0;
   playGames((discs) => {
@@ -96,6 +120,35 @@ test('sin choques, el tejo frena donde hoy queda clavado', () => {
         assert.ok(Math.hypot(disc.x - to.x, disc.y - to.y) < 1e-6, `fuerza ${power}, ángulo ${angle}: frenó en ${disc.x}, ${disc.y}`);
       }
     }
+  }
+});
+
+test('el amarillo empujado al primer tercio sigue valiendo y se actualizan las distancias', () => {
+  Object.assign(tune, { slide: 0.2, push: 1 });
+  const y = yellowAt(START.x, ZONE_Y - 1);
+  const previous = { x: START.x + 80, y: 500, inLane: true, dist: Math.hypot(80, y.y - 500) * CM };
+  const landed = [previous];
+  // Cae apenas por encima del amarillo y lo empuja hacia la línea de salida.
+  const result = playShot(y, landed, { x: START.x, y: 560 });
+  assert.ok(y.y > ZONE_Y && y.y <= LANE.y1 - YELLOW_R);
+  assert.strictEqual(result.target, y);
+  for (const t of landed) assert.equal(t.dist, Math.hypot(t.x - y.x, t.y - y.y) * CM);
+});
+
+test('un tejo expulsado por un golpe deja de contar', () => {
+  Object.assign(tune, { slide: 0.2, push: 1 });
+  const nearEdge = { x: START.x, y: LANE.y0 + 2, inLane: true };
+  const { ranking } = playShot(yellowAt(100, 300), [nearEdge], { x: START.x, y: LANE.y0 });
+  assert.ok(nearEdge.hit && nearEdge.out && nearEdge.y < LANE.y0);
+  assert.equal(ranking.length, 1);
+  assert.ok(!ranking.includes(nearEdge));
+});
+
+test('un tiro más fuerte desliza más antes de frenar', () => {
+  for (const settings of SETTINGS) {
+    Object.assign(tune, settings);
+    const slide = (to) => startSlide(to).y - to.y;
+    assert.ok(slide(today(0.9, 0)) > slide(today(0.3, 0)));
   }
 });
 
