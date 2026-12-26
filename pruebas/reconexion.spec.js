@@ -1,10 +1,8 @@
 // El celular y la PC se desconectan y vuelven a encontrarse en la misma sala.
-// Cada prueba levanta su propio servidor, para adelantar el vencimiento de la sala sin afectar a las demás.
-const { test: base, expect, devices } = require('@playwright/test');
-const { spawn } = require('node:child_process');
+const { expect, devices } = require('@playwright/test');
 const { once } = require('node:events');
-const path = require('node:path');
 const { escribirNombre } = require('./juego.js');
+const { test: base } = require('./servidor.js');
 
 const RESERVA = 30 * 60 * 1000; // lo que se le guarda la sala a la PC
 
@@ -19,20 +17,6 @@ function controlarConexion() {
 }
 
 const test = base.extend({
-  servidor: async ({}, use, testInfo) => {
-    const url = `http://localhost:${3200 + testInfo.parallelIndex}/`;
-    const proceso = spawn(process.execPath, ['-e', `
-      const { mock } = require('node:test');
-      mock.timers.enable({ apis: ['setTimeout'] });
-      process.on('message', (ms) => mock.timers.tick(ms));
-      require('./server');
-    `], { cwd: path.join(__dirname, '..'), env: { ...process.env, PORT: new URL(url).port, SIMULADOR: '1' }, stdio: ['ignore', 'pipe', 'inherit', 'ipc'] });
-    await once(proceso.stdout, 'data');
-    await use({ url, adelantar: (ms) => proceso.send(ms) });
-    proceso.kill();
-    await once(proceso, 'exit');
-  },
-
   // Abre una página en un navegador aparte, como otro dispositivo.
   abrir: async ({ browser }, use) => {
     const contextos = [];
