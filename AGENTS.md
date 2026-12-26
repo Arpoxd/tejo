@@ -12,6 +12,7 @@ Prototipo en HTML y JS puro: una pantalla (host) muestra un QR; los celulares (g
 - `public/guest.html`: se une a la sala de `?room=` con un id guardado en `localStorage`, así recupera su lugar al recargar o reescanear el QR. Muestra el turno y tira con el movimiento del celular. Mientras se mantiene el botón mide `devicemotion` y `deviceorientation`; al soltar manda `{type:'throw', power, angle, debug}`. Fuerza = curva suave (tanh) del pico de aceleración sin gravedad, con 100% en `FULL_ACCEL`; dirección = giro del celular (orientación alpha; el giróscopo integrado solo si no hay orientación) con zona muerta y tope suave `MAX_AIM`. Calibrado con tiros reales de Android. En iOS el botón "Habilitar sensores" pide el permiso. Sin sensores, el tiro de respaldo carga la fuerza con el tiempo apretado. Las constantes de escala están al principio del script.
 - Logs de calibración: el guest manda cada tiro (también los suaves y cancelados) con los datos crudos a `POST /log`, y el servidor los agrega a `logs/throws.jsonl` (ignorado por git). El host tiene un panel "Debug del último tiro".
 - `dev/prueba.html`: herramienta de prueba, la pantalla del juego más botones para conectar y desconectar dos jugadores simulados, que juegan solos sus turnos, y para que toquen "Terminar partida". Para mirar en vez de jugar: conectalos, cerrá la página del celular, elegí el modo en la PC y volvé a entrar. El servidor la entrega en `/prueba` solo si arranca con `SIMULADOR=1`; sin eso da 404.
+- `pruebas/`: una prueba por regla del juego, en `reglas.spec.js`. Playwright abre la pantalla y los celulares reales contra el servidor real. `juego.js` maneja la PC y los celulares; `resumen.js` arma la lista de reglas que muestra GitHub. `.github/workflows/reglas.yml` las corre en cada push y en cada pull request.
 - `public/net.js`: conexión WebSocket con reconexión, compartida por las dos páginas.
 
 ## Correr
@@ -24,6 +25,17 @@ npm start            # http://localhost:3000, o PORT=xxxx
 En un orb: `amp orb service start tejo --command 'node server.js' --port 3000` y después `amp orb portal 3000 --title 'Tejo host'`.
 
 ## Probar
+
+Pruebas automáticas de las reglas (la primera vez, `npx playwright install chromium`):
+
+```sh
+npm test
+npm test -- -g 'mejor de 3'   # solo las que contienen ese texto
+```
+
+Si cambia una regla, cambiá su prueba en el mismo pull request. Si una prueba falla sin que haya cambiado la regla, el error está en el juego.
+
+A mano:
 
 1. Abrí el host (`/`) y anotá la sala que muestra.
 2. Elegí el modo y abrí la URL del QR en otra pestaña con vista de celular (para un segundo jugador usá una ventana de incógnito u otro navegador: dos pestañas del mismo navegador son el mismo jugador; sin sensores usa el tiro de respaldo; se pueden simular con `dispatchEvent(new DeviceMotionEvent('devicemotion', {acceleration: {x, y, z}, rotationRate: {alpha, beta, gamma}, interval: 16}))` mientras se mantiene el botón), o simulá un guest con Node (trae `WebSocket` global):
