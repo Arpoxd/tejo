@@ -1,0 +1,68 @@
+/* C · Tarde de verano: tarjetas claras y redondeadas sobre el pasto. */
+@import url('https://fonts.googleapis.com/css2?family=Fredoka:wght@400;500;600;700&display=swap');
+:root { --ink: #22331c; --mute: #6b7a62; --paper: #fffaf0; --edge: #d8ccb0; --go: #1f7a43; }
+body { background: linear-gradient(#ffffff26, #ffffff26), var(--grass); color: var(--ink); font-family: 'Fredoka', sans-serif; font-weight: 500; }
+h2 { font-size: .95rem; font-weight: 600; color: var(--mute); }
+.discs .used { border: 2px dashed #22331c44; }
+
+/* Pantalla */
+html:has(.pc) { font-size: min(1.25vw, 2.222vh); }
+.pc { display: grid; grid-template-columns: 34% 1fr; }
+.pc .campo { padding: 1rem .5rem; justify-content: flex-end; } /* a la izquierda queda pasto libre para los avisos */
+.panel { display: grid; grid-template-columns: 1fr 1fr; grid-template-areas: "sala modos" "estado estado" "partida partida" "j1 j2" "tabla unirse" "debug debug"; grid-template-rows: auto auto auto auto 1fr auto; gap: .8rem; padding: 1rem 1.2rem .5rem 0; min-height: 0; }
+.sala, .jugador, .ranking, .unirse, .modos { background: var(--paper); border-radius: 1.3rem; box-shadow: 0 .35rem 0 var(--edge), 0 .7rem 1.4rem #0004; }
+.sala { grid-area: sala; padding: .6rem 1.2rem; }
+.sala h1 { font-size: 1.7rem; font-weight: 700; }
+.sala small { color: var(--mute); font-size: .9rem; }
+.modos { grid-area: modos; display: grid; grid-template-columns: 1fr 1fr; gap: .4rem; padding: .5rem; align-items: stretch; text-align: center; font-size: 1.1rem; }
+.modos span { display: flex; align-items: center; justify-content: center; border-radius: .9rem; color: var(--mute); }
+.modos .on { background: var(--go); color: #fff; }
+.pc .turno, .final { grid-area: estado; border-radius: 1.3rem; box-shadow: 0 .35rem 0 #0003; }
+.pc .turno { background: var(--player); color: #fff; font-size: 2rem; font-weight: 600; padding: .8rem; }
+.pc .turno .dot { background: #fff !important; border: 0; }
+.final { display: flex; align-items: center; gap: 1.2rem; padding: .8rem 1.2rem; background: var(--go); color: #fff; }
+.final h3 { flex: 1; font-size: 1.55rem; font-weight: 600; line-height: 1.2; }
+.final button { padding: .8rem 1.3rem; border-radius: 2rem; background: #fff; color: var(--go); font-size: 1.2rem; font-weight: 700; box-shadow: 0 .25rem 0 #0004; }
+.partida { grid-area: partida; justify-self: center; background: var(--paper); border-radius: 2rem; padding: .15rem 1.2rem; color: var(--ink); }
+.j1 { grid-area: j1; } .j2 { grid-area: j2; }
+.jugador { display: grid; grid-template-columns: 1fr auto; align-items: center; padding: .6rem 1.2rem .8rem; border: .3rem solid transparent; }
+.jugador.activo, .jugador.gano { border-color: var(--player); }
+.jugador h3 { font-size: 1.6rem; font-weight: 600; display: flex; align-items: center; gap: .4rem; }
+.jugador strong { font-size: 3.4rem; line-height: 1; color: var(--player); }
+.quedan { grid-column: 1 / -1; display: flex; align-items: center; gap: .6rem; }
+.quedan .discs { gap: .2rem; font-size: .95rem; }
+.quedan small { color: var(--mute); font-size: .95rem; white-space: nowrap; }
+.ranking { grid-area: tabla; padding: .7rem 1.2rem; }
+.ranking li { font-size: 1.7rem; line-height: 2.7; border-top: 2px dotted var(--edge); }
+.ranking b { display: grid; place-items: center; width: 1.5em; height: 1.5em; line-height: 1; border-radius: 50%; background: var(--edge); font-size: .9rem; }
+.unirse { grid-area: unirse; display: flex; flex-direction: column; justify-content: center; align-items: center; gap: .3rem; text-align: center; padding: .6rem; min-height: 0; }
+.unirse .qr { width: 11rem; height: 11rem; }
+.unirse h2 { color: var(--ink); font-size: 1.2rem; }
+.unirse a { color: var(--mute); font-size: .9rem; }
+.unirse p { display: none; }
+.debug { grid-area: debug; justify-self: end; color: #fff; font-size: .8rem; text-shadow: 0 1px 2px #000; }
+.aviso { position: absolute; left: .8rem; bottom: 1.2rem; max-width: 8rem; padding: .7rem .9rem; background: var(--paper); border-radius: 1rem; font-size: 1rem; line-height: 1.25; box-shadow: 0 .3rem 0 var(--edge), 0 .6rem 1rem #0005; }
+
+/* Celular */
+.celu { font-size: 18px; }
+.status { margin: 10px auto 0; padding: 6px 16px; background: var(--paper); border-radius: 30px; font-size: 14px; }
+.sensores { margin: 0 auto 10px; padding: 3px 12px; background: #fffaf0d9; border-radius: 30px; font-size: 13px; color: var(--mute); }
+.celu .turno { margin: 12px 14px 0; padding: 14px; background: var(--paper); border-radius: 20px; font-size: 22px; font-weight: 600; box-shadow: 0 5px 0 var(--edge); text-align: center; }
+.celu .turno.mio { background: var(--player); color: #fff; font-size: 26px; box-shadow: 0 5px 0 #0004; }
+.celu .turno.mio .dot { border-color: #fff; border-width: 3px; }
+.elegir button, .nombre button { padding: 24px; border-radius: 26px; background: var(--paper); color: var(--ink); font-size: 26px; font-weight: 700; box-shadow: 0 8px 0 var(--edge), 0 14px 20px #0004; }
+.nombre { background: var(--paper); border-radius: 30px; padding: 26px 22px; box-shadow: 0 8px 0 var(--edge); }
+.nombre h1 { font-size: 52px; font-weight: 700; }
+.nombre h2 { font-size: 22px; color: var(--ink); }
+.nombre input { border: 3px solid var(--edge); border-radius: 16px; text-align: center; font-size: 28px; padding: 8px; min-width: 0; color: var(--ink); background: #fff; }
+.nombre button { background: var(--go); color: #fff; box-shadow: 0 6px 0 #14532d; font-size: 22px; padding: 16px; }
+.secundario { padding: 14px 26px; border-radius: 30px; background: var(--paper); color: var(--ink); font-weight: 700; box-shadow: 0 5px 0 var(--edge); }
+.tirar { background: var(--me, #e63946); color: #fff; font-size: 30px; font-weight: 700; line-height: 1.15; border: 10px solid #fff; box-shadow: inset 0 0 0 6px #0002, 0 12px 0 #0005; }
+.medidores { background: var(--paper); border-radius: 18px; padding: 10px 16px; font-size: 16px; }
+.medidor i { background: var(--edge); }
+.ayuda { background: #fffaf0e6; border-radius: 16px; padding: 8px 12px; font-size: 13px; line-height: 1.3; }
+.tablero { background: var(--paper); border-radius: 18px; padding: 8px 16px; }
+.tablero b { color: var(--player); font-size: 30px; }
+.grande { background: var(--paper); border-radius: 30px; padding: 24px 20px; width: 100%; max-width: 320px; box-shadow: 0 8px 0 var(--edge); }
+.grande h1 { font-size: 24px; font-weight: 600; line-height: 1.3; }
+.grande h2 { font-size: 46px; font-weight: 700; color: var(--player); line-height: 1.1; }

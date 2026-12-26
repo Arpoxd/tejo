@@ -1,0 +1,42 @@
+<!doctype html>
+<html lang="es">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>Tejo · Boceto del celular</title>
+<link rel="stylesheet" href="base.css">
+<script src="datos.js"></script>
+</head>
+<body class="celu">
+<script>
+// ?estilo=a|b|c  ?pantalla=nombre|modo|turno|espera|falta|final  ?ideas=0
+const view = query.get('pantalla') || 'turno';
+const [me, rival] = players;
+const best = ranking(THROWS)[0];
+
+const bar = `<div class="status">${view === 'nombre' ? 'Sala KTRZ' : `${dot(me.color)} Conectado como ${me.name} (sala KTRZ)`}</div>`;
+const turn = (text, color, mine = '') => `<div class="turno ${mine}" style="--player:${color || 'transparent'}">${color ? dot(color) : ''}<span>${text}</span></div>`;
+// Marcador y tejos en el celular: hoy solo se ven en la pantalla.
+const board = (n, score) => (!ideas ? '' : `<section class="tablero">${idea()}${players.map((p, i) =>
+  `<div style="--player:${p.color}">${dot(p.color)}<span>${p.name}</span><b>${score[i]}</b>${n ? discs(p.color, left(THROWS.slice(0, n), i)) : ''}</div>`).join('')}</section>`);
+
+document.body.innerHTML = bar + {
+  nombre: `<main><section class="nombre">${idea()}<h1>Tejo</h1><h2>¿Cómo te llamás?</h2><input value="Leandro" aria-label="Tu nombre" readonly><button class="primario">Entrar a jugar</button></section></main>`,
+  modo: `${turn('Elegí el modo de juego.')}<main><div class="elegir"><button class="primario">Single player</button><button class="primario">Por turnos</button></div></main>`,
+  turno: `${turn('Tu turno: tirá tu tejo', me.color, 'mio')}<main>
+    <button class="tirar">Mantené<br>y tirá</button>
+    <div class="medidores"><div class="medidor"><span>Fuerza</span><span>–</span><i></i></div><div class="medidor"><span>Dirección</span><span>–</span></div></div>
+    ${board(9, [1, 0])}
+    <p class="ayuda">Mantené el botón, hacé el movimiento de tirar el tejo y soltá al final. Girá el celular a la izquierda o a la derecha para apuntar.</p></main>`,
+  // Sin el botón gris: se ve de quién es el turno.
+  espera: `<main><div class="grande" style="--player:${rival.color}"><span class="tejo"></span><h1>Turno de ${rival.name}: tira su tejo</h1></div>${board(10, [1, 0])}</main>`,
+  falta: `<main><div class="grande vacio"><span class="tejo"></span><h1>Falta otro jugador: tiene que escanear el QR de la pantalla.</h1></div><button class="secundario">Elegir otro modo</button></main>`,
+  final: `<main><div class="grande gano" style="--player:${me.color}"><span class="tejo"></span>
+    ${ideas ? `<h2>¡Ganaste! ${idea()}</h2>` : ''}<h1>${players[best.p].name} ganó la partida a ${fmt(best.dist)}. ¡${me.name} ganó el juego 2 a 0!</h1></div>
+    ${board(0, [2, 0])}<button class="secundario">Elegir otro modo</button></main>`,
+}[view] + (view === 'nombre' ? '' : `<div class="sensores">Sensores activos</div>`);
+
+document.body.style.setProperty('--grass', `url(${grassTile(240).toDataURL()})`);
+</script>
+</body>
+</html>

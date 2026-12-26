@@ -1,0 +1,62 @@
+/* A · Pizarrón de club: tiza sobre pizarra con marco de madera. */
+@import url('https://fonts.googleapis.com/css2?family=Alfa+Slab+One&family=Patrick+Hand&display=swap');
+:root { --chalk: #f4f1e6; --soft: #b9c9bd; --board: #1f3b30; --frame: #7a4a1e; }
+body { background: var(--grass); color: var(--chalk); font-family: 'Patrick Hand', cursive; }
+h1, .tirar, .elegir button, .final button, .nombre button, .secundario { font-family: 'Alfa Slab One', serif; font-weight: 400; }
+h2 { font-size: 1.05rem; font-weight: 400; color: var(--soft); }
+.dot { border-color: var(--chalk); }
+.discs i { border: 2px solid var(--chalk); }
+.discs .used { border: 2px dashed #f4f1e655; }
+
+/* Pantalla */
+html:has(.pc) { font-size: min(1.25vw, 2.222vh); }
+.pc { display: grid; grid-template-columns: 38% 1fr; }
+.pc .campo { padding: 1rem .5rem; justify-content: flex-end; } /* a la izquierda queda pasto libre para los avisos */
+.panel { display: flex; flex-direction: column; justify-content: space-between; gap: .7rem; margin: .8rem .8rem .8rem 0; padding: 1rem 1.8rem; background: radial-gradient(#2a4c3e, var(--board)); border: .7rem solid var(--frame); border-radius: .8rem; box-shadow: 0 .5rem 2rem #0009, inset 0 0 2rem #0008; min-height: 0; }
+.sala { display: flex; justify-content: space-between; align-items: baseline; border-bottom: 2px solid #f4f1e666; padding-bottom: .4rem; }
+.sala h1 { font-size: 1.7rem; }
+.sala small { font-size: 1rem; color: var(--soft); }
+.modos { display: flex; gap: 1.4rem; font-size: 1.15rem; }
+.modos span { opacity: .65; }
+.modos .on { opacity: 1; text-decoration: underline wavy; text-underline-offset: .4rem; }
+.turno.turno { font-size: 1.9rem; }
+.pc .turno { display: flex; justify-content: flex-start; padding: .55rem 1rem; border: 3px solid var(--player); border-radius: 255px 15px 225px 15px / 15px 225px 15px 255px; }
+.final { display: flex; align-items: center; gap: 1.2rem; padding: .7rem 1rem; background: var(--chalk); color: #1d3328; border-radius: .5rem; rotate: -.6deg; }
+.final h3 { flex: 1; font-size: 1.55rem; font-weight: 400; line-height: 1.2; }
+.final button { padding: .7rem 1.2rem; border-radius: .4rem; background: #a32a22; color: #fff; font-size: 1.1rem; box-shadow: 0 .25rem 0 #6d1813; }
+.tanteador { display: flex; flex-direction: column; }
+.partida { padding-bottom: .2rem; }
+.jugador { display: grid; grid-template-columns: 11rem 3rem 1fr; align-items: center; gap: 1rem; padding: .25rem 0; border-bottom: 1px dashed #f4f1e655; }
+.jugador h3 { font-size: 1.6rem; font-weight: 400; display: flex; align-items: center; gap: .4rem; }
+.jugador .idea { scale: .8; }
+.jugador strong { font: 400 2.2rem 'Alfa Slab One', serif; text-align: center; }
+.quedan { display: flex; align-items: center; gap: .8rem; font-size: 1rem; }
+.quedan small { font-size: 1.05rem; color: var(--soft); }
+.ranking li { font-size: 1.45rem; border-bottom: 1px dashed #f4f1e633; line-height: 1.55; }
+.ranking b { width: 1em; font-family: 'Alfa Slab One', serif; font-weight: 400; }
+.ranking strong { font-weight: 400; }
+.unirse { display: flex; gap: 1rem; align-items: center; }
+.unirse .qr { width: 7rem; height: 7rem; }
+.unirse h2 { color: var(--chalk); font-size: 1.3rem; }
+.unirse a { color: var(--soft); }
+.unirse p { font-size: 1.05rem; margin-top: .3rem; }
+.debug { font-size: .85rem; color: #f4f1e677; align-self: flex-end; margin-top: -1.2rem; }
+.aviso { position: absolute; left: 1rem; bottom: 1rem; max-width: 8.5rem; padding: .7rem .9rem; background: var(--chalk); color: #1d3328; font-size: 1.1rem; line-height: 1.2; rotate: -2deg; box-shadow: 0 .3rem 1rem #0008; }
+
+/* Celular */
+.celu { background: radial-gradient(#2a4c3e, var(--board)); border: 10px solid var(--frame); font-size: 18px; box-shadow: inset 0 0 30px #0009; }
+.status { padding: 10px; font-size: 16px; color: var(--soft); border-bottom: 2px solid #f4f1e655; }
+.sensores { padding: 8px; font-size: 14px; color: var(--soft); }
+.celu .turno { padding: 14px 16px 0; font-size: 26px; }
+.celu .turno.mio { font-size: 30px; }
+.elegir button, .nombre button, .secundario { padding: 20px; border-radius: 10px; background: var(--chalk); color: #1d3328; font-size: 20px; box-shadow: 0 6px 0 #9aa394; }
+.secundario { padding: 14px 24px; font-size: 16px; }
+.nombre h1 { font-size: 56px; }
+.nombre h2 { font-size: 26px; color: var(--chalk); }
+.nombre input { background: none; color: var(--chalk); border-bottom: 3px solid var(--chalk); text-align: center; font-size: 34px; }
+.tirar { background: #b3342b; color: #fff; font-size: 27px; line-height: 1.25; border: 7px solid var(--chalk); box-shadow: 0 10px 0 #0007; }
+.medidor i { background: #0005; border: 2px solid #f4f1e688; }
+.ayuda { font-size: 15px; color: var(--soft); line-height: 1.25; }
+.tablero { padding: 8px 14px; border: 2px solid #f4f1e677; border-radius: 8px; }
+.grande h1 { font-size: 27px; line-height: 1.25; }
+.grande h2 { font: 400 44px 'Alfa Slab One', serif; color: var(--chalk); }

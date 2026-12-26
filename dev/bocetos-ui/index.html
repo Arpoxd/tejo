@@ -1,0 +1,95 @@
+<!doctype html>
+<!-- Bocetos para elegir el nuevo diseño. No tocan el juego: son páginas quietas con datos de ejemplo.
+     Verlos: python3 -m http.server 3002 -d dev/bocetos-ui  (pc.html y celu.html dicen sus parámetros). -->
+<html lang="es">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>Tejo · Bocetos del nuevo diseño</title>
+<style>
+  * { box-sizing: border-box; }
+  body { margin: 0; background: #15181c; color: #eef1f4; font: 16px/1.4 system-ui, sans-serif; }
+  nav { position: sticky; top: 0; z-index: 1; display: flex; flex-wrap: wrap; align-items: center; gap: 10px 20px; padding: 10px 16px; background: #22272e; }
+  nav div { display: flex; flex-wrap: wrap; gap: 6px; }
+  button { padding: 8px 14px; border: 0; border-radius: 8px; background: #343b45; color: #eef1f4; font: inherit; font-weight: 600; cursor: pointer; }
+  button[aria-pressed=true] { background: #eef1f4; color: #15181c; }
+  main { padding: 16px; }
+  h2 { margin: 24px 0 10px; font-size: 18px; }
+  h2:first-child { margin-top: 0; }
+  .fila { display: grid; gap: 16px; align-items: start; }
+  .fila.pcs { grid-template-columns: repeat(auto-fit, minmax(min(100%, var(--min)), 1fr)); }
+  .fila.celus { grid-template-columns: repeat(auto-fill, minmax(230px, 1fr)); }
+  figure { margin: 0; min-width: 0; }
+  figcaption { margin-bottom: 6px; font-weight: 600; font-size: 14px; }
+  figcaption a { color: #8ecbff; font-weight: 400; margin-left: 8px; }
+  .marco { position: relative; overflow: hidden; border-radius: 10px; background: #000; }
+  iframe { position: absolute; top: 0; left: 0; border: 0; transform-origin: 0 0; pointer-events: none; }
+  @media (max-width: 600px) { nav { position: static; } button { padding: 6px 10px; font-size: 14px; } }
+</style>
+</head>
+<body>
+<nav>
+  <strong>Bocetos de Tejo</strong>
+  <div id="vista"></div>
+  <div id="ideas"></div>
+</nav>
+<main></main>
+<script>
+const STYLES = { a: 'A · Pizarrón de club', b: 'B · Transmisión deportiva', c: 'C · Tarde de verano' };
+const PCS = { jugando: 'Pantalla: partida por turnos', final: 'Pantalla: fin del juego' };
+const PHONES = { modo: 'Elegir el modo', turno: 'Tu turno', espera: 'Turno del otro', falta: 'Falta un jugador', final: 'Fin del juego', nombre: 'Escribir el nombre (idea nueva)' };
+const params = new URLSearchParams(location.search);
+let view = params.get('ver') || 'todos', ideas = params.get('ideas') !== '0';
+
+function frame(kind, style, value, caption) {
+  const [w, h] = kind === 'pc' ? [1280, 720] : [390, 740];
+  const src = `${kind}.html?estilo=${style}&${kind === 'pc' ? 'estado' : 'pantalla'}=${value}${ideas ? '' : '&ideas=0'}`;
+  return `<figure><figcaption>${caption}<a href="${src}" target="_blank">Abrir sola</a></figcaption>
+    <div class="marco" style="aspect-ratio:${w}/${h}${kind === 'pc' ? '' : ';max-width:390px'}"><iframe src="${src}" width="${w}" height="${h}" data-w="${w}" title="${caption}" loading="lazy"></iframe></div></figure>`;
+}
+
+function render() {
+  const phones = Object.entries(PHONES).filter(([k]) => ideas || k !== 'nombre');
+  const main = document.querySelector('main');
+  if (view === 'todos') {
+    // Comparar: cada pantalla con los tres estilos juntos.
+    main.innerHTML = [
+      ...Object.entries(PCS).map(([k, t]) => `<h2>${t}</h2><div class="fila pcs" style="--min:380px">${Object.entries(STYLES).map(([s, n]) => frame('pc', s, k, n)).join('')}</div>`),
+      ...phones.map(([k, t]) => `<h2>Celular: ${t}</h2><div class="fila celus">${Object.entries(STYLES).map(([s, n]) => frame('celu', s, k, n)).join('')}</div>`),
+    ].join('');
+  } else {
+    main.innerHTML = `<h2>${STYLES[view]}</h2><div class="fila pcs" style="--min:560px">${Object.entries(PCS).map(([k, t]) => frame('pc', view, k, t)).join('')}</div>
+      <h2>En el celular</h2><div class="fila celus">${phones.map(([k, t]) => frame('celu', view, k, t)).join('')}</div>`;
+  }
+  for (const box of main.querySelectorAll('.marco')) observer.observe(box);
+  buttons('vista', { todos: 'Comparar los tres', ...STYLES }, view, (v) => (view = v));
+  buttons('ideas', { si: 'Con ideas nuevas', no: 'Solo lo que el juego hace hoy' }, ideas ? 'si' : 'no', (v) => (ideas = v === 'si'));
+}
+
+function buttons(id, options, selected, set) {
+  const box = document.getElementById(id);
+  box.innerHTML = '';
+  for (const [value, text] of Object.entries(options).sort(([x], [y]) => (x === 'todos' ? -1 : y === 'todos' ? 1 : 0))) {
+    const b = document.createElement('button');
+    b.textContent = text;
+    b.setAttribute('aria-pressed', value === selected);
+    b.onclick = () => {
+      set(value);
+      history.replaceState(null, '', `?ver=${view}${ideas ? '' : '&ideas=0'}`);
+      render();
+    };
+    box.append(b);
+  }
+}
+
+// Las pantallas se dibujan a tamaño real y se achican hasta entrar en su columna.
+const observer = new ResizeObserver((entries) => {
+  for (const { target } of entries) {
+    const f = target.querySelector('iframe');
+    f.style.transform = `scale(${target.clientWidth / f.dataset.w})`;
+  }
+});
+render();
+</script>
+</body>
+</html>

@@ -1,0 +1,53 @@
+<!doctype html>
+<html lang="es">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>Tejo · Boceto de la pantalla</title>
+<link rel="stylesheet" href="base.css">
+<script src="datos.js"></script>
+</head>
+<body class="pc">
+<script>
+// ?estilo=a|b|c  ?estado=jugando|final  ?ideas=0
+const final = query.get('estado') === 'final';
+const landed = THROWS.slice(0, final ? 16 : 9);
+const top3 = ranking(landed);
+const score = final ? [2, 0] : [1, 0];
+const [a, b] = players;
+const winner = `${players[top3[0].p].name} ganó la partida a ${fmt(top3[0].dist)}. ¡${a.name} ganó el juego 2 a 0!`;
+
+const sala = `<header class="sala"><h1>Tejo · Sala <b>KTRZ</b></h1><small>Servidor: conectado</small></header>`;
+const modos = `<nav class="modos"><span>Single player</span><span class="on">Por turnos</span></nav>`;
+const estado = final
+  ? `<section class="final"><h3>${winner}</h3><button>Nuevo juego</button></section>`
+  : `<section class="turno" style="--player:${a.color}">${dot(a.color)}<span>Turno de ${a.name}: tira su tejo</span></section>`;
+const marcador = `<h2 class="partida">Marcador · Partida 2 de 3</h2>`;
+const jugador = (i) => {
+  const p = players[i], n = left(landed, i);
+  return `<article class="jugador j${i + 1}${!final && i === 0 ? ' activo' : ''}${final && i === 0 ? ' gano' : ''}" style="--player:${p.color}">
+    <h3>${dot(p.color)} <span>${p.name}</span> ${idea()}</h3><strong>${score[i]}</strong>
+    <div class="quedan">${discs(p.color, n)}<small>${n === 0 ? 'Sin tejos' : `Le quedan ${n}`}</small></div></article>`;
+};
+const tabla = `<section class="ranking"><h2>Más cerca del disco amarillo</h2><ol>${top3.map((t, i) =>
+  `<li><b>${i + 1}</b>${dot(players[t.p].color)}<span class="name">${players[t.p].name}</span><strong>${fmt(t.dist)}</strong></li>`).join('')}</ol></section>`;
+const unirse = `<section class="unirse"><img class="qr" src="qr.svg" alt="Código QR"><div><h2>Escaneá para jugar</h2><a>tejo.example/guest?room=KTRZ</a><p>Conectados: ${dot(a.color)} ${a.name} ${dot(b.color)} ${b.name}</p></div></section>`;
+// Los avisos van siempre sobre el pasto, de a uno: nunca tapan el panel.
+const aviso = final ? '' : `<div class="aviso">Sorteo: el amarillo lo tira ${a.name}</div>`;
+const debug = `<a class="debug">▸ Debug del último tiro</a>`;
+const campo = `<div class="campo"><canvas width="400" height="1000"></canvas>${style === 'b' ? '' : aviso}</div>`;
+
+document.body.innerHTML = {
+  // Pizarrón: cancha a la izquierda y todo en una sola columna.
+  a: `${campo}<main class="panel">${sala}${modos}${estado}<div class="tanteador">${marcador}${jugador(0)}${jugador(1)}</div>${tabla}${unirse}${debug}</main>`,
+  // Cara a cara: cancha al medio y un jugador a cada lado.
+  b: `<aside class="lado izq">${sala}${jugador(0)}${unirse}</aside>${campo}<aside class="lado der">${modos}${jugador(1)}${tabla}${debug}</aside><div class="franja">${marcador}${estado}${aviso}</div>`,
+  // Verano: tarjetas claras sobre el pasto.
+  c: `${campo}<main class="panel">${sala}${modos}${estado}${marcador}${jugador(0)}${jugador(1)}${tabla}${unirse}${debug}</main>`,
+}[style];
+
+document.body.style.setProperty('--grass', `url(${grassTile(240).toDataURL()})`);
+paintCourt(document.querySelector('canvas'), landed, final ? null : a.color);
+</script>
+</body>
+</html>

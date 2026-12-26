@@ -1,0 +1,44 @@
+/* Común a los tres estilos: estructura y la marca "idea nueva". */
+* { box-sizing: border-box; }
+html, body { margin: 0; height: 100%; overflow: hidden; }
+body { user-select: none; }
+ol, ul { list-style: none; margin: 0; padding: 0; }
+h1, h2, h3, p { margin: 0; }
+button, input { font: inherit; border: 0; }
+.dot { display: inline-block; width: 1em; height: 1em; border-radius: 50%; flex: none; border: 2px solid #0005; vertical-align: -0.12em; }
+.discs { display: flex; gap: 0.3em; }
+.discs i { width: 1.15em; height: 1.15em; border-radius: 50%; border: 2px solid #0006; }
+.idea { display: inline-block; font: 700 10px/1 system-ui, sans-serif; font-style: normal; text-transform: uppercase; letter-spacing: .5px; color: #fff; background: #a21caf; border: 1px dashed #fff; border-radius: 4px; padding: 3px 5px; vertical-align: middle; white-space: nowrap; text-shadow: none; }
+.campo { display: flex; align-items: center; justify-content: center; min-height: 0; position: relative; }
+.campo canvas { height: 100%; max-width: 100%; aspect-ratio: 2 / 5; }
+.ranking li { display: flex; align-items: center; gap: .6em; }
+.ranking .name { flex: 1; }
+.qr { display: block; background: #fff; border-radius: 8px; padding: 2px; flex: none; }
+.celu { display: flex; flex-direction: column; }
+.celu main { flex: 1; display: flex; flex-direction: column; align-items: center; justify-content: center; gap: 18px; padding: 16px 20px; min-height: 0; }
+.status, .sensores { text-align: center; }
+.turno { display: flex; align-items: center; justify-content: center; gap: 12px; }
+.elegir, .nombre { display: flex; flex-direction: column; gap: 18px; width: 100%; max-width: 300px; }
+.nombre { align-items: stretch; text-align: center; }
+.nombre .idea { align-self: center; }
+.tirar { flex: none; width: 230px; aspect-ratio: 1; border-radius: 50%; }
+.medidores { width: 100%; max-width: 300px; display: flex; flex-direction: column; gap: 8px; }
+.medidor { display: flex; flex-wrap: wrap; justify-content: space-between; }
+.medidor i { display: block; width: 100%; height: 14px; border-radius: 7px; margin-top: 3px; }
+.ayuda { text-align: center; max-width: 320px; }
+.tablero { position: relative; width: 100%; max-width: 320px; display: flex; flex-direction: column; gap: 6px; }
+.tablero > .idea { position: absolute; top: -9px; right: 8px; }
+.tablero > div { display: grid; grid-template-columns: auto 1fr auto; align-items: center; gap: 2px 8px; }
+.tablero b { font-size: 1.5em; line-height: 1; }
+.tablero .discs { grid-column: 2 / -1; font-size: 12px; }
+.grande { display: flex; flex-direction: column; align-items: center; gap: 18px; text-align: center; }
+.grande .tejo { width: 96px; height: 96px; border-radius: 50%; background: var(--player); border: 5px solid #0006; box-shadow: inset 0 0 0 8px #ffffff55, 0 8px 0 #0004; flex: none; }
+.grande.vacio .tejo { background: none; border: 5px dashed currentColor; box-shadow: none; opacity: .6; }
+/* Celulares bajos (360 × 640): todo entra sin desplazar. Cada estilo define lo suyo con más prioridad. */
+@media (max-height: 680px) {
+  body.celu main { gap: 8px; padding-top: 6px; padding-bottom: 6px; }
+  body.celu .tirar { width: 180px; }
+  body.celu .grande { gap: 10px; }
+  body.celu .grande .tejo { width: 72px; height: 72px; }
+  body.celu .ayuda { font-size: 12px; }
+}
