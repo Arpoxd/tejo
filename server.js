@@ -3,8 +3,8 @@
 // No sabe nada del juego: solo enruta mensajes.
 //
 // Protocolo (JSON):
-//   host  -> {type:'host', room?}            crea la sala (o la recupera tras recargar)
-//   srv   -> {type:'room', room}             código de sala asignado al host
+//   host  -> {type:'host', room?, key?}      crea la sala (o la recupera tras recargar, con la clave de esa sala)
+//   srv   -> {type:'room', room, key}        código de sala asignado al host, y la clave secreta para recuperarla
 //   guest -> {type:'join', room, id, name}   entra a la sala (id lo genera el guest)
 //   srv   -> {type:'joined', room, id}       confirmación al guest
 //   srv   -> {type:'replaced'}               el mismo guest (id) entró desde otra pestaña; esta se cierra
@@ -18,6 +18,7 @@
 const http = require('node:http');
 const fs = require('node:fs');
 const path = require('node:path');
+const crypto = require('node:crypto');
 const { WebSocketServer } = require('ws');
 const QRCode = require('qrcode');
 
@@ -26,7 +27,12 @@ const PUBLIC = path.join(__dirname, 'public');
 const TYPES = { '.html': 'text/html; charset=utf-8', '.js': 'text/javascript; charset=utf-8', '.css': 'text/css; charset=utf-8' };
 const ROUTES = { '/': 'host.html', '/guest': 'guest.html' };
 
-const server = http.createServer(async (req, res) => {
+const server = http.createServer((req, res) => {
+  // Un pedido que no se puede procesar (URL inválida, texto que no entra en un QR) se rechaza sin cortar el servidor.
+  handle(req, res).catch(() => send(res, 400, 'text/plain', 'pedido inválido'));
+});
+
+async function handle(req, res) {
   const url = new URL(req.url, 'http://localhost');
   if (url.pathname === '/qr.svg') {
     const text = url.searchParams.get('text') || '';
@@ -44,11 +50,12 @@ const server = http.createServer(async (req, res) => {
     if (err) return send(res, 404, 'text/plain', 'no encontrado');
     send(res, 200, TYPES[path.extname(full)] || 'application/octet-stream', body);
   });
-});
+}
 
 // Logs de calibración: cada POST /log agrega una línea JSON a logs/throws.jsonl.
 const LOG_FILE = path.join(__dirname, 'logs', 'throws.jsonl');
-const MAX_LOG = 5 * 1024 * 1024;
+const MAX_LOG = 5 * 1024 * 1024;         // por envío
+const MAX_LOG_TOTAL = 100 * 1024 * 1024; // de todo el archivo; al llegar no se guarda más hasta que se borre o se mueva
 
 function saveLog(req, res) {
   let body = '';
@@ -59,12 +66,20 @@ function saveLog(req, res) {
   });
   req.on('end', () => {
     if (res.writableEnded) return;
-    let entry;
-    try { entry = JSON.parse(body); } catch { return send(res, 400, 'text/plain', 'JSON inválido'); }
-    if (!entry || typeof entry !== 'object' || Array.isArray(entry)) return send(res, 400, 'text/plain', 'JSON inválido');
-    const line = JSON.stringify({ receivedAt: new Date().toISOString(), ...entry }) + '\n';
-    fs.mkdirSync(path.dirname(LOG_FILE), { recursive: true });
-    fs.appendFile(LOG_FILE, line, (err) => send(res, err ? 500 : 204, 'text/plain', ''));
+    let line;
+    try {
+      const entry = JSON.parse(body);
+      if (!entry || typeof entry !== 'object' || Array.isArray(entry)) throw new Error('no es un objeto');
+      line = JSON.stringify({ receivedAt: new Date().toISOString(), ...entry }) + '\n';
+    } catch { return send(res, 400, 'text/plain', 'JSON inválido'); }
+    try {
+      fs.mkdirSync(path.dirname(LOG_FILE), { recursive: true });
+      // Medir y escribir sin soltar el hilo: varios envíos a la vez no pueden pasarse del total.
+      const size = fs.statSync(LOG_FILE, { throwIfNoEntry: false })?.size || 0;
+      if (size + Buffer.byteLength(line) > MAX_LOG_TOTAL) return send(res, 507, 'text/plain', 'registro lleno');
+      fs.appendFileSync(LOG_FILE, line);
+    } catch { return send(res, 500, 'text/plain', ''); }
+    send(res, 204, 'text/plain', '');
   });
 }
 
@@ -73,8 +88,11 @@ function send(res, status, type, body) {
   res.end(body);
 }
 
-// room code -> { host: ws|null, guests: Map<id, ws> }
+// room code -> { key, host: ws|null, guests: Map<id, ws>, expiry: timer }
 const rooms = new Map();
+// Cuánto se le guarda la sala a una PC desconectada. Mientras exista, nadie puede quedarse con su código sin la clave.
+const ROOM_TTL = 12 * 60 * 60 * 1000;
+const MAX_ROOMS = 10_000; // al llegar se borra la sala sin PC más vieja, para que no se acumulen
 
 function newCode() {
   const letters = 'ABCDEFGHJKLMNPQRSTUVWXYZ';
@@ -82,6 +100,15 @@ function newCode() {
   do code = Array.from({ length: 4 }, () => letters[Math.floor(Math.random() * letters.length)]).join('');
   while (rooms.has(code));
   return code;
+}
+
+function dropOldestRoom() {
+  for (const [code, room] of rooms) {
+    if (room.host) continue;
+    clearTimeout(room.expiry);
+    rooms.delete(code);
+    return;
+  }
 }
 
 function out(ws, msg) {
@@ -93,20 +120,29 @@ const wss = new WebSocketServer({ server, path: '/ws' });
 wss.on('connection', (ws) => {
   ws.isAlive = true;
   ws.on('pong', () => { ws.isAlive = true; });
+  // Una trama inválida corta solo esta conexión; sin este listener cortaría el servidor.
+  ws.on('error', () => ws.terminate());
 
   ws.on('message', (raw) => {
-    let msg;
-    try { msg = JSON.parse(raw); } catch { return out(ws, { type: 'error', error: 'JSON inválido' }); }
+    try { receive(JSON.parse(raw)); } catch { out(ws, { type: 'error', error: 'Mensaje no válido' }); }
+  });
 
+  function receive(msg) {
     if (msg.type === 'host' && !ws.role) {
-      // Recupera la sala si el host recargó la página y nadie la ocupa.
+      // Recupera la sala si el host recargó la página, tiene la clave y nadie la ocupa.
+      // Si la sala no existe (se reinició el servidor), se crea con el código y la clave que trae.
       let code = typeof msg.room === 'string' && /^[A-Z]{4}$/.test(msg.room) ? msg.room : null;
       let room = code && rooms.get(code);
-      if (!code || (room && room.host)) code = newCode(), room = null;
-      if (!room) rooms.set(code, room = { host: null, guests: new Map() });
+      let key = typeof msg.key === 'string' && /^[0-9a-f]{32}$/.test(msg.key) ? msg.key : null;
+      if (!code || (room && (room.host || room.key !== key))) code = newCode(), room = key = null;
+      if (!room) {
+        if (rooms.size >= MAX_ROOMS) dropOldestRoom();
+        rooms.set(code, room = { key: key || crypto.randomBytes(16).toString('hex'), host: null, guests: new Map() });
+      }
+      clearTimeout(room.expiry);
       room.host = ws;
       Object.assign(ws, { role: 'host', room: code });
-      out(ws, { type: 'room', room: code });
+      out(ws, { type: 'room', room: code, key: room.key });
       for (const [id, g] of room.guests) {
         out(ws, { type: 'guest-join', id, name: g.name });
         out(g, { type: 'joined', room: code, id });
@@ -140,7 +176,7 @@ wss.on('connection', (ws) => {
     }
 
     out(ws, { type: 'error', error: 'Mensaje no válido' });
-  });
+  }
 
   ws.on('close', () => {
     const room = rooms.get(ws.room);
@@ -148,8 +184,7 @@ wss.on('connection', (ws) => {
     if (ws.role === 'host' && room.host === ws) {
       room.host = null;
       for (const g of room.guests.values()) out(g, { type: 'host-left' });
-      // Da tiempo a que el host recargue la página antes de borrar la sala.
-      setTimeout(() => { if (!room.host && rooms.get(ws.room) === room) rooms.delete(ws.room); }, 60_000);
+      room.expiry = setTimeout(() => rooms.delete(ws.room), ROOM_TTL);
     } else if (ws.role === 'guest' && room.guests.get(ws.id) === ws) {
       room.guests.delete(ws.id);
       out(room.host, { type: 'guest-leave', id: ws.id });

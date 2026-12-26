@@ -133,6 +133,7 @@ const TEJO_R = 14, TARGET_R = 16, FLIGHT_MS = 900;
 
 const ctx = $('canvas').getContext('2d');
 let room = sessionStorage.getItem('host-room'); // se recupera la sala si se recarga la página
+let key = sessionStorage.getItem('host-key');   // clave de esa sala: sin ella el servidor no la devuelve
 const players = []; // { id, name, color, online }, por orden de llegada. Quien se va queda, para recuperar su lugar si vuelve.
 let mode = null;    // 'single' o 'turns'; null mientras no se elige
 let solo;           // en single player, el que tira: no cambia hasta la partida siguiente
@@ -141,7 +142,7 @@ let target, missed; // el amarillo en juego, y dónde cayó el último intento f
 let landed, flying; // tejos en la pista y el que está en el aire (uno por vez)
 
 const net = connect({
-  hello: () => ({ type: 'host', room }),
+  hello: () => ({ type: 'host', room, key }),
   onStatus(s) {
     $('status').textContent = `Servidor: ${s}`;
     $('status').className = s === 'conectado' ? '' : 'bad';
@@ -150,7 +151,9 @@ const net = connect({
   onMessage(msg) {
     if (msg.type === 'room') {
       room = msg.room;
+      key = msg.key;
       sessionStorage.setItem('host-room', room);
+      sessionStorage.setItem('host-key', key);
       // URL completa del guest, armada desde donde se abrió esta página (sirve detrás de un portal).
       const url = new URL(`guest?room=${room}`, location.href).href;
       $('room').textContent = room;
