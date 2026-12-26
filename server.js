@@ -145,7 +145,12 @@ function newCode() {
   return code;
 }
 
-const cleanName = (name) => String(name || '').trim().slice(0, 20);
+// Hasta 20 letras, sin medio emoji al final. Si no tiene nada visible, queda vacío.
+const VISIBLE = /[^\s\p{Cc}\p{Cf}\p{Default_Ignorable_Code_Point}\u2800]/u;
+function cleanName(name) {
+  const text = String(name || '').trim().slice(0, 20).replace(/[\uD800-\uDBFF]$/, '');
+  return VISIBLE.test(text) ? text : '';
+}
 
 // Los mensajes del juego no llegan a 1 KB.
 const MAX_MESSAGE = 8 * 1024;

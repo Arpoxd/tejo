@@ -186,6 +186,9 @@ const net = connect({
     if (msg.type === 'room') {
       $('rejected').hidden = true;
       $('join').hidden = false;
+      // Si se recargó la página, los jugadores de esta sala conservan nombre, color y orden de llegada.
+      if (msg.room !== room) sessionStorage.removeItem('host-players');
+      else if (!players.length) players.push(...JSON.parse(sessionStorage.getItem('host-players') || '[]').map((p) => ({ ...p, online: false })));
       room = msg.room;
       key = msg.key;
       sessionStorage.setItem('host-room', room);
@@ -206,7 +209,7 @@ const net = connect({
         p = { id: msg.id, color: newColor() };
         players.push(p);
       }
-      setName(p, msg.name); // también si volvió con otro
+      if (p.typed !== msg.name) setName(p, msg.name); // si vuelve con el mismo, sigue como estaba aunque se haya liberado otro
       p.online = true;
       net.send({ type: 'msg', to: p.id, data: { type: 'welcome', name: p.name, color: p.color } });
       notify(`Se conectó ${p.name}`);
@@ -242,12 +245,12 @@ const net = connect({
   },
 });
 
-// Le pone el nombre que escribió, también a los tejos que ya tiró. Si escribió el mismo de antes, no cambia nada.
+// Le pone el nombre que escribió, también a los tejos que ya tiró.
 function setName(p, typed) {
-  if (p.typed === typed) return;
   p.typed = typed;
   p.name = freeName(p, typed);
   for (const t of [...landed, flying]) if (t?.id === p.id) t.name = p.name;
+  sessionStorage.setItem('host-players', JSON.stringify(players));
 }
 
 // El nombre que escribió, o "Celular N". Si ya lo usa otro jugador, le agrega un número: "Sofi 2".
@@ -259,8 +262,15 @@ function freeName(p, typed) {
     return `Celular ${n}`;
   }
   let name = typed;
-  for (let n = 2; taken(name); n++) name = `${typed.slice(0, 19 - String(n).length).trim()} ${n}`; // sigue entrando en 20 letras
+  for (let n = 2; taken(name); n++) name = `${cut(typed, 19 - String(n).length).trim()} ${n}`; // sigue entrando en 20 letras
   return name;
+}
+
+// Los primeros `max` caracteres, sin partir un emoji: uno solo puede ocupar varios.
+function cut(text, max) {
+  let end = 0;
+  for (const { index, segment } of new Intl.Segmenter().segment(text)) if (index + segment.length <= max) end = index + segment.length;
+  return text.slice(0, end);
 }
 
 function newColor() {

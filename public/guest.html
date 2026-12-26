@@ -114,6 +114,11 @@
     #end { padding: 9px 20px; }
     [data-view=waiting] #turn .dot, [data-view=waiting] #turn:not(.disc)::before { width: 40px; height: 40px; border-width: 3px; box-shadow: none; }
     #won { font-size: 40px; }
+    [data-view=waiting] #controls { flex-flow: row wrap; justify-content: center; gap: 5px 14px; }
+    [data-view=waiting] #board { order: -1; margin: 0 calc(50% - 160px); } /* solo en su renglón: los botones van juntos abajo */
+    #name { flex-flow: row wrap; align-content: safe center; }
+    #name > :not(button) { max-width: none; }
+    #name button { flex: 0 1 240px; }
     #pick { flex-direction: row; max-width: 560px; }
     #pick button { flex: 1; }
   }
@@ -183,7 +188,8 @@ let turn = {};            // último aviso de turno del host: { text, disc, canT
 let sensors = 'unknown';  // unknown | on | off
 let hold = null;          // medición en curso: { t0, peak, yaw, lastT, alpha0, alpha, motion, orientation }
 let pickShownAt = 0;      // cuándo aparecieron los botones de modo
-const PICK_GUARD_MS = 600; // recién aparecidos no responden: puede ser el segundo toque del botón que estaba ahí
+let renamedAt = -Infinity; // cuándo se cerró "Cambiar nombre"
+const TAP_GUARD_MS = 600; // recién aparecidos, los botones no responden: puede ser el segundo toque del que estaba ahí
 const TEJOS = 8;          // por jugador en cada partida, igual que en host.html
 const MAX_SAMPLES = 3000; // unos 50 s a 60 Hz
 
@@ -338,7 +344,7 @@ function showMeasure() {
 
 let fallbackTimer;
 $('throw').addEventListener('pointerdown', (e) => {
-  if (!connected || !turn.canThrow) return;
+  if (!connected || !turn.canThrow || e.timeStamp - renamedAt < TAP_GUARD_MS) return;
   $('throw').setPointerCapture(e.pointerId);
   $('throw').classList.add('holding');
   $('result').textContent = '';
@@ -381,11 +387,14 @@ $('throw').addEventListener('pointercancel', () => release(true));
 $('throw').addEventListener('contextmenu', (e) => e.preventDefault());
 
 for (const b of document.querySelectorAll('#pick button')) b.onclick = (e) => {
-  if (e.timeStamp - pickShownAt < PICK_GUARD_MS) return;
+  if (e.timeStamp - pickShownAt < TAP_GUARD_MS) return;
   net.send({ type: 'msg', data: { type: 'mode', mode: b.value } });
 };
 // El host sabe si es "Terminar partida" o "Elegir otro modo": los dos vuelven a la selección.
-$('end').onclick = $('back').onclick = () => net.send({ type: 'msg', data: { type: 'end' } });
+$('end').onclick = $('back').onclick = (e) => {
+  if (e.timeStamp - renamedAt < TAP_GUARD_MS) return;
+  net.send({ type: 'msg', data: { type: 'end' } });
+};
 
 // ---- Conexión ----
 
@@ -403,6 +412,7 @@ function showName(show) {
   if (show) release(true); // si justo estaba tirando, el tiro no sale
   else $('nameInput').blur(); // cierra el teclado
   pickShownAt = performance.now();
+  if (!show && net) renamedAt = pickShownAt; // sin net es la primera vez que entra
   renderTurn();
 }
 
@@ -421,6 +431,10 @@ $('name').onsubmit = (e) => {
   if (net) net.send({ type: 'name', name }); // sin conexión no sale: va en el próximo join
   else enter();
 };
+// Lo cambió en otra pestaña de este celular. La que está conectada le avisa a la PC; en la otra, send() no manda nada.
+addEventListener('storage', (e) => {
+  if (e.key === 'guest-name' && e.newValue != null) net?.send({ type: 'name', name: e.newValue });
+});
 
 function enter() {
   const join = () => ({ type: 'join', room, id, name: localStorage.getItem('guest-name') });
