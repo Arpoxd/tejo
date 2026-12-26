@@ -167,7 +167,7 @@ const TEJO_R = 14, TARGET_R = 20, FLIGHT_MS = 900; // el aro blanco es parte del
 const ctx = $('canvas').getContext('2d');
 let room = sessionStorage.getItem('host-room'); // se recupera la sala si se recarga la página
 let key = sessionStorage.getItem('host-key');   // clave de esa sala: sin ella el servidor no la devuelve
-const players = []; // { id, typed (el nombre que escribió), name (cómo se muestra), color, online }, por orden de llegada. Quien se va queda, para recuperar su lugar si vuelve.
+const players = []; // { id, typed (el nombre que escribió), asked (cuántas veces lo guardó), name (cómo se muestra), color, online }, por orden de llegada. Quien se va queda, para recuperar su lugar si vuelve.
 let mode = null;    // 'single' o 'turns'; null mientras no se elige
 let solo;           // en single player, el que tira: no cambia hasta la partida siguiente
 let match;          // juego por turnos: { duel: [jugador, jugador], score: [0, 0], thrower: índice de quien tira el amarillo }
@@ -209,7 +209,8 @@ const net = connect({
         p = { id: msg.id, color: newColor() };
         players.push(p);
       }
-      if (p.typed !== msg.name) setName(p, msg.name); // si vuelve con el mismo, sigue como estaba aunque se haya liberado otro
+      // Si vuelve sin haber guardado su nombre de nuevo, sigue como estaba aunque se haya liberado otro.
+      if (p.typed !== msg.name || p.asked !== msg.asked) setName(p, msg);
       p.online = true;
       net.send({ type: 'msg', to: p.id, data: { type: 'welcome', name: p.name, color: p.color } });
       notify(`Se conectó ${p.name}`);
@@ -219,7 +220,7 @@ const net = connect({
     } else if (msg.type === 'guest-name') {
       const p = players.find((q) => q.id === msg.id);
       const before = p.name;
-      setName(p, msg.name);
+      setName(p, msg);
       net.send({ type: 'msg', to: p.id, data: { type: 'welcome', name: p.name, color: p.color } });
       if (p.name !== before) notify(`${before} ahora se llama ${p.name}`);
       update();
@@ -246,9 +247,10 @@ const net = connect({
 });
 
 // Le pone el nombre que escribió, también a los tejos que ya tiró.
-function setName(p, typed) {
-  p.typed = typed;
-  p.name = freeName(p, typed);
+function setName(p, { name, asked }) {
+  p.typed = name;
+  p.asked = asked;
+  p.name = freeName(p, name);
   for (const t of [...landed, flying]) if (t?.id === p.id) t.name = p.name;
   sessionStorage.setItem('host-players', JSON.stringify(players));
 }
@@ -266,10 +268,10 @@ function freeName(p, typed) {
   return name;
 }
 
-// Los primeros `max` caracteres, sin partir un emoji: uno solo puede ocupar varios.
+// Los primeros `max` caracteres, sin partir un emoji: uno solo puede ocupar varios. El primero va siempre, aunque no entre.
 function cut(text, max) {
   let end = 0;
-  for (const { index, segment } of new Intl.Segmenter().segment(text)) if (index + segment.length <= max) end = index + segment.length;
+  for (const { index, segment } of new Intl.Segmenter().segment(text)) if (!index || index + segment.length <= max) end = index + segment.length;
   return text.slice(0, end);
 }
 

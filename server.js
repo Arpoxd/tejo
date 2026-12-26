@@ -5,13 +5,13 @@
 // Protocolo (JSON):
 //   host  -> {type:'host', room?, key?}      crea la sala (o la recupera tras recargar, con la clave de esa sala)
 //   srv   -> {type:'room', room, key}        código de sala asignado al host, y la clave secreta para recuperarla
-//   guest -> {type:'join', room, id, name}   entra a la sala (id lo genera el guest)
+//   guest -> {type:'join', room, id, name, asked}   entra a la sala (id lo genera el guest; asked: cuántas veces guardó su nombre)
 //   srv   -> {type:'joined', room, id}       confirmación al guest
 //   srv   -> {type:'replaced'}               el mismo guest (id) entró desde otra pestaña; esta se cierra
-//   srv   -> {type:'guest-join', id, name}   aviso al host
+//   srv   -> {type:'guest-join', id, name, asked}   aviso al host
 //   srv   -> {type:'guest-leave', id}        aviso al host
-//   guest -> {type:'name', name}             cambia su nombre sin salir de la sala
-//   srv   -> {type:'guest-name', id, name}   aviso al host
+//   guest -> {type:'name', name, asked}      cambia su nombre sin salir de la sala
+//   srv   -> {type:'guest-name', id, name, asked}   aviso al host
 //   guest -> {type:'msg', data}              el host lo recibe como {type:'msg', from:id, data}
 //   host  -> {type:'msg', to?, data}         a un guest (to) o a todos; el guest lo recibe como {type:'msg', data}
 //   srv   -> {type:'host-left'}              el host se fue
@@ -238,7 +238,7 @@ wss.on('connection', (ws, req) => {
       Object.assign(ws, { role: 'host', room: code });
       out(ws, { type: 'room', room: code, key: room.key });
       for (const [id, g] of room.guests) {
-        out(ws, { type: 'guest-join', id, name: g.name });
+        out(ws, { type: 'guest-join', id, name: g.name, asked: g.asked });
         out(g, { type: 'joined', room: code, id });
       }
       return;
@@ -251,7 +251,7 @@ wss.on('connection', (ws, req) => {
       // Con la PC muy atrasada no entra nadie: cada entrada y cada salida le suman mensajes.
       if (!room || isBehind(room.host)) return out(ws, { type: 'waiting' });
       const id = String(msg.id || '').slice(0, 40) || Math.random().toString(36).slice(2, 10);
-      const name = cleanName(msg.name);
+      const name = cleanName(msg.name), asked = msg.asked;
       const seat = room.seats.get(id);
       if (seat) clearTimeout(seat.expiry);
       else {
@@ -266,18 +266,19 @@ wss.on('connection', (ws, req) => {
       const prev = room.guests.get(id);
       if (prev) { out(prev, { type: 'replaced' }); prev.close(); addPending(prev); }
       room.guests.set(id, ws);
-      Object.assign(ws, { role: 'guest', room: code, id, name });
+      Object.assign(ws, { role: 'guest', room: code, id, name, asked });
       // En una sala reservada el host avisará a todos al volver, sin otro join.
       if (!room.host) return out(ws, { type: 'host-left' });
       out(ws, { type: 'joined', room: code, id });
-      out(room.host, { type: 'guest-join', id, name });
+      out(room.host, { type: 'guest-join', id, name, asked });
       return;
     }
 
     if (msg.type === 'name') {
       if (ws.role !== 'guest') return; // todavía no entró: el nombre va en su próximo join
-      ws.name = cleanName(msg.name); // queda guardado para cuando la PC vuelva
-      return toHost(ws, rooms.get(ws.room), { type: 'guest-name', id: ws.id, name: ws.name });
+      ws.name = cleanName(msg.name); // quedan guardados para cuando la PC vuelva
+      ws.asked = msg.asked;
+      return toHost(ws, rooms.get(ws.room), { type: 'guest-name', id: ws.id, name: ws.name, asked: ws.asked });
     }
 
     if (msg.type === 'msg' && ws.role) {

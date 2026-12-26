@@ -189,7 +189,8 @@ let sensors = 'unknown';  // unknown | on | off
 let hold = null;          // medición en curso: { t0, peak, yaw, lastT, alpha0, alpha, motion, orientation }
 let pickShownAt = 0;      // cuándo aparecieron los botones de modo
 let renamedAt = -Infinity; // cuándo se cerró "Cambiar nombre"
-const TAP_GUARD_MS = 600; // recién aparecidos, los botones no responden: puede ser el segundo toque del que estaba ahí
+let movedOnAt = -Infinity; // cuándo tocó un botón que puede dejar el de tirar bajo el dedo: entrar, cerrar "Cambiar nombre" o elegir el modo
+const TAP_GUARD_MS = 600; // recién aparecidos, los botones no responden: puede ser el segundo toque del que estaba ahí. El de tirar mide igual, pero no tira si lo suelta antes
 const TEJOS = 8;          // por jugador en cada partida, igual que en host.html
 const MAX_SAMPLES = 3000; // unos 50 s a 60 Hz
 
@@ -344,7 +345,7 @@ function showMeasure() {
 
 let fallbackTimer;
 $('throw').addEventListener('pointerdown', (e) => {
-  if (!connected || !turn.canThrow || e.timeStamp - renamedAt < TAP_GUARD_MS) return;
+  if (!connected || !turn.canThrow) return;
   $('throw').setPointerCapture(e.pointerId);
   $('throw').classList.add('holding');
   $('result').textContent = '';
@@ -368,10 +369,12 @@ function release(cancel) {
     motionSamples: h.motion.length, orientationSamples: h.orientation.length,
     intervalMs: iv.length ? iv.reduce((x, y) => x + y, 0) / iv.length : null,
   };
-  const outcome = cancel ? 'cancelled' : m.weak ? 'weak' : 'thrown';
+  const early = performance.now() - movedOnAt < TAP_GUARD_MS; // puede ser el segundo toque de un doble toque
+  const outcome = cancel ? 'cancelled' : early ? 'early' : m.weak ? 'weak' : 'thrown';
   saveLog({ outcome, room, guest: id, userAgent: navigator.userAgent, scale: { MIN_ACCEL, FULL_ACCEL, POWER_SOFT, AIM_DEADZONE, AIM_SOFT, MAX_AIM, FALLBACK_MS },
     result: { power: m.power, angle: m.angle, angleDeg: m.angle * 180 / Math.PI, ...debug }, motion: h.motion, orientation: h.orientation });
   if (cancel) return;
+  if (early) { $('result').textContent = 'Muy rápido, probá de nuevo.'; return; }
   if (m.weak) { $('result').textContent = 'Muy suave, probá de nuevo.'; return; }
   net.send({ type: 'msg', data: { type: 'throw', power: m.power, angle: m.angle, debug } });
   $('result').textContent = '¡Allá va!';
@@ -388,6 +391,7 @@ $('throw').addEventListener('contextmenu', (e) => e.preventDefault());
 
 for (const b of document.querySelectorAll('#pick button')) b.onclick = (e) => {
   if (e.timeStamp - pickShownAt < TAP_GUARD_MS) return;
+  movedOnAt = performance.now();
   net.send({ type: 'msg', data: { type: 'mode', mode: b.value } });
 };
 // El host sabe si es "Terminar partida" o "Elegir otro modo": los dos vuelven a la selección.
@@ -411,7 +415,7 @@ function showName(show) {
   naming = show;
   if (show) release(true); // si justo estaba tirando, el tiro no sale
   else $('nameInput').blur(); // cierra el teclado
-  pickShownAt = performance.now();
+  pickShownAt = movedOnAt = performance.now();
   if (!show && net) renamedAt = pickShownAt; // sin net es la primera vez que entra
   renderTurn();
 }
@@ -427,17 +431,22 @@ $('name').onsubmit = (e) => {
   e.preventDefault();
   const name = $('nameInput').value.trim();
   localStorage.setItem('guest-name', name);
+  localStorage.setItem('guest-name-asked', myName().asked + 1); // después del nombre: es lo que miran las otras pestañas
   showName(false);
-  if (net) net.send({ type: 'name', name }); // sin conexión no sale: va en el próximo join
+  if (net) net.send({ type: 'name', ...myName() }); // sin conexión no sale: va en el próximo join
   else enter();
 };
-// Lo cambió en otra pestaña de este celular. La que está conectada le avisa a la PC; en la otra, send() no manda nada.
+// Su nombre y cuántas veces lo guardó: así la PC distingue pedir de nuevo el mismo nombre de solo reconectarse.
+function myName() {
+  return { name: localStorage.getItem('guest-name'), asked: Number(localStorage.getItem('guest-name-asked')) };
+}
+// Lo guardó en otra pestaña de este celular. La que está conectada le avisa a la PC; en la otra, send() no manda nada.
 addEventListener('storage', (e) => {
-  if (e.key === 'guest-name' && e.newValue != null) net?.send({ type: 'name', name: e.newValue });
+  if (e.key === 'guest-name-asked' && e.newValue != null) net?.send({ type: 'name', ...myName() });
 });
 
 function enter() {
-  const join = () => ({ type: 'join', room, id, name: localStorage.getItem('guest-name') });
+  const join = () => ({ type: 'join', room, id, ...myName() });
   let retryJoin;
   let delay = 1000;
   net = connect({

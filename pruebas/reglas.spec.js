@@ -1,6 +1,6 @@
 // Una prueba por regla del juego. Las reglas son de Leandro: https://trello.com/c/eIONya92
 // Si una falla, el juego dejó de cumplir esa regla: no cambies la prueba sin su OK.
-const { test, expect, PISTA, LIMITE_AMARILLO, AMARILLO, SALIDA, ALCANCE } = require('./juego.js');
+const { test, expect, escribirNombre, PISTA, LIMITE_AMARILLO, AMARILLO, SALIDA, ALCANCE } = require('./juego.js');
 
 // Dos celulares en un juego por turnos. Devuelve quién tira el amarillo y el otro.
 async function porTurnos(juego, nombres = ['', '']) {
@@ -567,6 +567,70 @@ test.describe('Nombres', () => {
     await expect(juego.conectados).toHaveText([`${a}😀`, `${a} 2`, `${b}🇦🇷`, `${b} 2`]);
   });
 
+  test('Si el nombre es un solo emoji muy largo, el repetido lo conserva junto al número', async ({ juego }) => {
+    const familia = '👨🏻‍👩🏻‍👧🏻‍👦🏻'; // ocupa 19 de los 20 caracteres
+    await juego.conectarCon(familia, [familia, `${familia} 2`]);
+    await expect(juego.conectados).toHaveText([familia, `${familia} 2`]);
+  });
+
+  test('Al cortar un nombre en 20 caracteres, el servidor no deja medio emoji al final', async ({ juego }) => {
+    const a = 'A'.repeat(19);
+    const [celular] = await juego.conectar();
+    // Directo al servidor: en Chromium, el campo del nombre ya no deja pasar un emoji que no entra.
+    await celular.page.evaluate((name) => net.send({ type: 'name', name }), `${a}😀`);
+    await expect(juego.conectados.filter({ hasText: a })).toHaveCount(1);
+    expect(await juego.conectados.allTextContents()).toEqual([a]);
+  });
+
+  test('Al reconectarse, el que tenía el número lo conserva aunque el nombre esté libre', async ({ juego }) => {
+    const [primera, segunda] = await juego.conectarCon('Sofi', ['Sofi', 'Sofi 2']);
+    await cambiarNombre(primera, 'Ana');
+    await expect(juego.conectados).toHaveText(['Ana', 'Sofi 2']);
+    await segunda.salir();
+    await segunda.entrar();
+    await expect(juego.conectados).toHaveText(['Ana', 'Sofi 2']);
+    await juego.pc.reload();
+    await expect(juego.conectados).toHaveText(['Ana', 'Sofi 2']);
+  });
+
+  test('Pedir un nombre todavía ocupado no lo cambia más tarde, al reconectarse', async ({ juego }) => {
+    const [primera, segunda] = await juego.conectarCon('Sofi', ['Sofi', 'Sofi 2']);
+    await cambiarNombre(segunda, 'Sofi'); // ocupado: sigue como Sofi 2
+    await juego.alDia();
+    await cambiarNombre(primera, 'Ana');
+    await expect(juego.conectados).toHaveText(['Ana', 'Sofi 2']);
+    await segunda.salir();
+    await segunda.entrar();
+    await expect(juego.conectados).toHaveText(['Ana', 'Sofi 2']);
+  });
+
+  test('Al recargar la PC, el que se había ido no aparece conectado', async ({ juego }) => {
+    const [, segundo] = await juego.conectarCon('Ana', 'Beto');
+    await segundo.salir();
+    await juego.pc.reload();
+    await expect(juego.conectados.filter({ hasText: 'Ana' })).toHaveCount(1);
+    await expect(juego.conectados).toHaveText(['Ana']);
+  });
+
+  test('Una pestaña duplicada de la PC abre otra sala, sin los nombres de la primera', async ({ juego }) => {
+    await juego.conectarCon('Sofi');
+    const abierta = juego.pc.waitForEvent('popup');
+    await juego.pc.evaluate(() => { open(location.href); }); // copia lo guardado, como "Duplicar pestaña"
+    const otra = await abierta;
+    const link = otra.locator('#link');
+    await expect(link).toHaveAttribute('href', /room=[A-Z]{4}/);
+    const sala = await link.getAttribute('href');
+    expect(sala).not.toBe(await juego.pc.locator('#link').getAttribute('href'));
+    await otra.reload();
+    await expect(link).toHaveAttribute('href', sala);
+    const [celular] = juego.celulares;
+    const nuevo = await celular.context.browser().newPage();
+    await nuevo.goto(sala);
+    await escribirNombre(nuevo, 'Sofi');
+    await expect(nuevo.locator('#status')).toContainText('Conectado como Sofi (');
+    await nuevo.context().close();
+  });
+
   test('Con el juego abierto en dos pestañas del mismo celular, el nombre nuevo llega a la PC desde cualquiera', async ({ juego }) => {
     const [celular] = await juego.conectarCon('Leandro');
     const vieja = celular.page;
@@ -578,6 +642,18 @@ test.describe('Nombres', () => {
     await expect(celular.page.locator('#status')).toContainText('Conectado como Martín');
     await cambiarNombre(celular, 'Sofi');
     await expect(juego.conectados).toHaveText(['Sofi']);
+  });
+
+  test('El que tenía el número puede pedir el nombre libre desde la pestaña vieja', async ({ juego }) => {
+    const [primera, segunda] = await juego.conectarCon('Sofi', ['Sofi', 'Sofi 2']);
+    await cambiarNombre(primera, 'Ana');
+    await expect(juego.conectados).toHaveText(['Ana', 'Sofi 2']);
+    const vieja = segunda.page;
+    await vieja.getByRole('button', { name: 'Cambiar nombre' }).click();
+    await segunda.entrar(); // otra pestaña, que se queda con la conexión
+    await vieja.getByRole('button', { name: 'Guardar' }).click(); // el mismo texto que ya tenía
+    await expect(juego.conectados).toHaveText(['Ana', 'Sofi']);
+    await expect(segunda.page.locator('#status')).toContainText('Conectado como Sofi (');
   });
 });
 
@@ -594,7 +670,8 @@ test.describe('Doble toque', () => {
     await page.mouse.move(x + width / 2, y + height / 2);
     await tocar();
     await page.clock.runFor(150);
-    expect(await page.evaluate(([a, b]) => document.elementFromPoint(a, b).closest('button')?.id, [x + width / 2, y + height / 2])).toBe(abajo);
+    // El botón puede aparecer recién cuando contesta la PC.
+    await expect.poll(() => page.evaluate(([a, b]) => document.elementFromPoint(a, b).closest('button')?.id, [x + width / 2, y + height / 2])).toBe(abajo);
     await tocar();
     return tocar;
   }
@@ -635,6 +712,141 @@ test.describe('Doble toque', () => {
     await tiraAmarillo.page.clock.runFor(600); // un toque aparte sí tira
     await tocar();
     await expect(juego.turno).toContainText('tiró');
+  });
+
+  // Con el turno solo no alcanza: vuelve a decir lo mismo cuando cae el tejo.
+  async function nadieTiro({ pc, turno }, texto) {
+    await expect(turno).toHaveText(texto);
+    await expect(pc.locator('.player .discs .used')).toHaveCount(0);
+  }
+
+  // Entra por primera vez un celular de 320 × 568 sin sensores, con el nombre ya escrito y sin tocar "Entrar a jugar".
+  async function porEntrar(juego) {
+    const context = await juego.browser.newContext({ viewport: { width: 320, height: 568 } });
+    await context.route('**/log', (route) => route.fulfill({ status: 204 }));
+    const page = await context.newPage();
+    await page.goto(await juego.pc.locator('#link').getAttribute('href'));
+    await page.evaluate(sinSensores);
+    await page.getByLabel('¿Cómo te llamás?').fill('Nuevo');
+    await pararReloj({ page });
+    return page;
+  }
+
+  for (const modo of ['Single player', 'Por turnos']) {
+    test(`${modo}: la primera vez, tocar dos veces "Entrar a jugar" no gasta un tiro`, async ({ juego }) => {
+      if (modo === 'Por turnos') {
+        await juego.conectar();
+        await juego.pc.evaluate(() => { Math.random = () => 0.9; }); // el sorteo le toca al que entra
+      }
+      await juego.tocarModo(modo);
+      const page = await porEntrar(juego);
+      const tocar = await dobleToque({ page }, 'Entrar a jugar', 'throw');
+      await page.waitForTimeout(300);
+      await nadieTiro(juego, `Turno de Nuevo: tira ${modo === 'Por turnos' ? 'el tejo amarillo' : 'su tejo'}`);
+      await page.clock.runFor(600); // un toque aparte sí tira
+      await tocar();
+      await expect(juego.turno).toContainText('Nuevo tiró');
+      await page.context().close();
+    });
+  }
+
+  test('Tocar dos veces "Single player" en el celular no gasta un tiro', async ({ juego }) => {
+    const page = await porEntrar(juego);
+    await page.getByRole('button', { name: 'Entrar a jugar' }).click();
+    await expect(page.getByRole('button', { name: 'Single player' })).toBeVisible();
+    await page.clock.runFor(700); // recién aparecidos, los botones de modo ignoran el toque
+    const tocar = await dobleToque({ page }, 'Single player', 'throw');
+    await page.waitForTimeout(300);
+    await nadieTiro(juego, 'Turno de Nuevo: tira su tejo');
+    await page.clock.runFor(600); // un toque aparte sí tira
+    await tocar();
+    await expect(juego.turno).toContainText('Nuevo tiró');
+    await page.context().close();
+  });
+
+  test('Apretar el botón de tirar enseguida después de "Cancelar" tira si se mantiene, y si no, avisa', async ({ juego }) => {
+    const [celular] = await juego.conectar();
+    const { page } = celular;
+    await page.evaluate(sinSensores);
+    await juego.tocarModo('Single player');
+    await expect(celular.botonTirar).toBeEnabled();
+    await pararReloj(celular);
+    const cancelarYApretar = async () => {
+      await page.getByRole('button', { name: 'Cambiar nombre' }).click();
+      await page.getByRole('button', { name: 'Cancelar' }).click();
+      await celular.botonTirar.hover();
+      await page.clock.runFor(200);
+      await page.mouse.down();
+    };
+    await cancelarYApretar();
+    await page.clock.runFor(110);
+    await page.mouse.up();
+    await expect(page.locator('#result')).toHaveText('Muy rápido, probá de nuevo.');
+    await page.waitForTimeout(300);
+    await nadieTiro(juego, 'Turno de Celular 1: tira su tejo');
+
+    await cancelarYApretar();
+    await page.clock.runFor(110);
+    await celular.botonTirar.dispatchEvent('pointercancel'); // lo cortó el sistema: no hay nada que avisar
+    await expect(page.locator('#result')).toHaveText('');
+    await page.mouse.up();
+
+    await cancelarYApretar();
+    await page.clock.runFor(750); // media carga, contada desde que aprieta
+    await expect(page.locator('#powerText')).toHaveText('50%');
+    await page.mouse.up();
+    await expect(juego.turno).toContainText('Celular 1 tiró');
+  });
+
+  test('Con sensores, un tiro hecho enseguida después de "Cancelar" vale entero si suelta pasados los 600 ms, y si no, avisa', async ({ juego }) => {
+    const [celular] = await juego.conectar();
+    const { page } = celular;
+    await page.evaluate(() => { DeviceMotionEvent.requestPermission = DeviceOrientationEvent.requestPermission = async () => 'granted'; });
+    await page.getByRole('button', { name: 'Habilitar sensores' }).click();
+    await juego.tocarModo('Single player');
+    await expect(celular.botonTirar).toBeEnabled();
+    await pararReloj(celular);
+    const mover = (fuerza, giro) => page.evaluate(([x, alpha]) => {
+      dispatchEvent(new DeviceMotionEvent('devicemotion', { acceleration: { x, y: 0, z: 0 }, rotationRate: { alpha: 0, beta: 0, gamma: 0 }, interval: 16 }));
+      dispatchEvent(new DeviceOrientationEvent('deviceorientation', { alpha, beta: 0, gamma: 0 }));
+    }, [fuerza, giro]);
+    // Aprieta a los 200 ms, hace todo el gesto antes de los 600 y suelta a los `suelta`.
+    const tirar = async (suelta) => {
+      await page.getByRole('button', { name: 'Cambiar nombre' }).click();
+      await page.getByRole('button', { name: 'Cancelar' }).click();
+      await celular.botonTirar.hover();
+      await page.clock.runFor(200);
+      await page.mouse.down();
+      await mover(0.4, 100);
+      await page.clock.runFor(200);
+      await mover(18, 60);
+      await page.clock.runFor(100);
+      await mover(2, 60);
+      await page.clock.runFor(suelta - 500);
+      await page.mouse.up();
+    };
+    await mover(0.2, 100);
+    await expect(page.locator('#sensors')).toHaveText('Sensores activos');
+    await tirar(550);
+    await expect(page.locator('#result')).toHaveText('Muy rápido, probá de nuevo.');
+    await page.waitForTimeout(300);
+    await nadieTiro(juego, 'Turno de Celular 1: tira su tejo');
+
+    await tirar(700);
+    await expect(juego.turno).toContainText('Celular 1 tiró');
+    await expect(page.locator('#powerText')).toHaveText('73% (pico 18.0 m/s²)');
+    await expect(page.locator('#angleText')).toHaveText('10° a la derecha');
+  });
+
+  test('Al entrar por primera vez, "Terminar partida" responde enseguida', async ({ juego }) => {
+    const { tiraAmarillo, otro } = await porTurnos(juego);
+    await tiraAmarillo.salir();
+    await otro.salir();
+    const page = await porEntrar(juego); // con el reloj parado: no pasa ni un milisegundo
+    await page.getByRole('button', { name: 'Entrar a jugar' }).click();
+    await page.getByRole('button', { name: 'Terminar partida' }).click();
+    await juego.eligiendoModo();
+    await page.context().close();
   });
 });
 

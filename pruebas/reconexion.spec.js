@@ -44,10 +44,10 @@ const cortar = (page) => page.evaluate(() => socket.close());
 const estado = (celular) => celular.locator('#status');
 const pausar = async (page) => page.clock.pauseAt(await page.evaluate(() => Date.now()) + 1000);
 
-// Con el reloj de la PC parado, no vuelve a conectarse hasta que se reanude.
-async function desconectarPC(pc) {
-  await pausar(pc);
-  await cortar(pc);
+// Con el reloj de la página parado, no vuelve a conectarse hasta que se reanude.
+async function desconectar(page) {
+  await pausar(page);
+  await cortar(page);
 }
 
 test.describe('Reconexión', () => {
@@ -69,7 +69,7 @@ test.describe('Reconexión', () => {
         const tirar = activo.locator('#throw');
         await expect(tirar).toBeEnabled();
 
-        await desconectarPC(pc);
+        await desconectar(pc);
         await expect(estado(activo)).toContainText('La pantalla se desconectó, esperando');
         await activo.reload();
         await expect(estado(activo)).toContainText('La pantalla se desconectó, esperando');
@@ -105,7 +105,7 @@ test.describe('Reconexión', () => {
     await expect(estado(celular)).toContainText('Conectado como Leandro');
     await celular.getByRole('button', { name: 'Cambiar nombre' }).click();
     await celular.getByLabel('¿Cómo te llamás?').fill('Martín');
-    await desconectarPC(pc);
+    await desconectar(pc);
     await expect(estado(celular)).toContainText('La pantalla se desconectó');
     await celular.getByRole('button', { name: 'Guardar' }).click();
     await expect(estado(celular)).toBeVisible(); // cerró el formulario y sigue esperando a la PC
@@ -113,6 +113,31 @@ test.describe('Reconexión', () => {
     await expect(estado(celular)).toContainText('Conectado como Martín');
     await expect(pc.locator('#guests li')).toHaveText(['Martín']);
   });
+
+  for (const corte of ['la PC', 'el celular']) {
+    test(`Si "Sofi 2" pide "Sofi", ya libre, con ${corte} sin conexión, al volver lo recibe`, async ({ abrir, pc }) => {
+      const url = await link(pc);
+      const [primera, segunda] = [await abrir(url), await abrir(url)];
+      await escribirNombre(primera, 'Sofi');
+      await expect(estado(primera)).toContainText('Conectado como Sofi (');
+      await escribirNombre(segunda, 'Sofi');
+      await expect(estado(segunda)).toContainText('Conectado como Sofi 2 (');
+      await primera.getByRole('button', { name: 'Cambiar nombre' }).click();
+      await primera.getByLabel('¿Cómo te llamás?').fill('Ana');
+      await primera.getByRole('button', { name: 'Guardar' }).click();
+      await expect(pc.locator('#guests li')).toHaveText(['Ana', 'Sofi 2']);
+
+      const cortada = corte === 'la PC' ? pc : segunda;
+      await segunda.getByRole('button', { name: 'Cambiar nombre' }).click();
+      await desconectar(cortada);
+      await expect(estado(segunda)).toContainText(corte === 'la PC' ? 'La pantalla se desconectó' : 'Sin conexión');
+      await segunda.getByRole('button', { name: 'Guardar' }).click();
+      await expect(estado(segunda)).toBeVisible();
+      await cortada.clock.resume();
+      await expect(estado(segunda)).toContainText('Conectado como Sofi (');
+      await expect(pc.locator('#guests li')).toHaveText(['Ana', 'Sofi']);
+    });
+  }
 
   test('Sin la sala, el celular pregunta cada vez menos, hasta cada 15 segundos, y empieza de nuevo después de entrar', async ({ servidor, abrir, pc }) => {
     const celular = await abrir();
@@ -134,7 +159,7 @@ test.describe('Reconexión', () => {
       expect(pedidos).toBe(antes + 1);
     };
     const vencerSala = async () => {
-      await desconectarPC(pc);
+      await desconectar(pc);
       await expect(estado(celular)).toContainText('La pantalla se desconectó, esperando');
       servidor.adelantar(RESERVA);
       await expect(estado(celular)).toContainText('Sin conexión');
@@ -168,7 +193,7 @@ test.describe('Reconexión', () => {
     const celular = await abrir(url);
     await escribirNombre(celular);
     await expect(estado(celular)).toContainText('Conectado como Celular 1');
-    await desconectarPC(pc);
+    await desconectar(pc);
     await expect(estado(celular)).toContainText('La pantalla se desconectó, esperando');
 
     for (const key of [undefined, 'f'.repeat(32)]) {
