@@ -13,7 +13,7 @@
 //   guest -> {type:'msg', data}              el host lo recibe como {type:'msg', from:id, data}
 //   host  -> {type:'msg', to?, data}         a un guest (to) o a todos; el guest lo recibe como {type:'msg', data}
 //   srv   -> {type:'host-left'}              el host se fue
-//   srv   -> {type:'error', error}
+//   srv   -> {type:'error', error}           mensaje no válido, sala que no existe o servidor sin lugar para otra sala
 
 const http = require('node:http');
 const fs = require('node:fs');
@@ -54,29 +54,37 @@ async function handle(req, res) {
 
 // Logs de calibración: cada POST /log agrega una línea JSON a logs/throws.jsonl.
 const LOG_FILE = path.join(__dirname, 'logs', 'throws.jsonl');
-const MAX_LOG = 5 * 1024 * 1024;         // por envío
+const MAX_LOG = 2 * 1024 * 1024;         // por envío; el tiro más largo que graba el celular ocupa menos de 1,5 MB
+const MAX_LOG_PENDING = 20 * 1024 * 1024; // de todos los envíos que se están recibiendo a la vez
 const MAX_LOG_TOTAL = 100 * 1024 * 1024; // de todo el archivo; al llegar no se guarda más hasta que se borre o se mueva
+let logPending = 0;
+
+const logSize = () => fs.statSync(LOG_FILE, { throwIfNoEntry: false })?.size || 0;
 
 function saveLog(req, res) {
-  let body = '';
-  req.setEncoding('utf8');
-  req.on('data', (chunk) => {
-    body += chunk;
-    if (body.length > MAX_LOG) { send(res, 413, 'text/plain', 'muy grande'); req.destroy(); }
-  });
+  // Se decide por el tamaño anunciado, antes de guardar nada del cuerpo en memoria.
+  const length = Number(req.headers['content-length']);
+  if (!length) return send(res, 411, 'text/plain', 'falta content-length');
+  if (length > MAX_LOG) return send(res, 413, 'text/plain', 'muy grande');
+  if (logSize() + length > MAX_LOG_TOTAL) return send(res, 507, 'text/plain', 'registro lleno');
+  if (logPending + length > MAX_LOG_PENDING) return send(res, 503, 'text/plain', 'demasiados envíos a la vez');
+  logPending += length;
+  req.on('close', () => { logPending -= length; }); // también si el envío se corta a la mitad
+  // Un solo buffer: guardar los pedazos por separado gasta mucha más memoria si llegan de a un byte.
+  const body = Buffer.allocUnsafe(length);
+  let received = 0;
+  req.on('data', (chunk) => { received += chunk.copy(body, received); });
   req.on('end', () => {
-    if (res.writableEnded) return;
     let line;
     try {
-      const entry = JSON.parse(body);
+      const entry = JSON.parse(body.toString());
       if (!entry || typeof entry !== 'object' || Array.isArray(entry)) throw new Error('no es un objeto');
       line = JSON.stringify({ receivedAt: new Date().toISOString(), ...entry }) + '\n';
     } catch { return send(res, 400, 'text/plain', 'JSON inválido'); }
     try {
       fs.mkdirSync(path.dirname(LOG_FILE), { recursive: true });
       // Medir y escribir sin soltar el hilo: varios envíos a la vez no pueden pasarse del total.
-      const size = fs.statSync(LOG_FILE, { throwIfNoEntry: false })?.size || 0;
-      if (size + Buffer.byteLength(line) > MAX_LOG_TOTAL) return send(res, 507, 'text/plain', 'registro lleno');
+      if (logSize() + Buffer.byteLength(line) > MAX_LOG_TOTAL) return send(res, 507, 'text/plain', 'registro lleno');
       fs.appendFileSync(LOG_FILE, line);
     } catch { return send(res, 500, 'text/plain', ''); }
     send(res, 204, 'text/plain', '');
@@ -91,8 +99,8 @@ function send(res, status, type, body) {
 // room code -> { key, host: ws|null, guests: Map<id, ws>, expiry: timer }
 const rooms = new Map();
 // Cuánto se le guarda la sala a una PC desconectada. Mientras exista, nadie puede quedarse con su código sin la clave.
-const ROOM_TTL = 12 * 60 * 60 * 1000;
-const MAX_ROOMS = 10_000; // al llegar se borra la sala sin PC más vieja, para que no se acumulen
+const ROOM_TTL = 30 * 60 * 1000;
+const MAX_ROOMS = 10_000; // al llegar se rechazan salas nuevas; una reservada nunca se borra antes de tiempo
 
 function newCode() {
   const letters = 'ABCDEFGHJKLMNPQRSTUVWXYZ';
@@ -102,20 +110,17 @@ function newCode() {
   return code;
 }
 
-function dropOldestRoom() {
-  for (const [code, room] of rooms) {
-    if (room.host) continue;
-    clearTimeout(room.expiry);
-    rooms.delete(code);
-    return;
-  }
-}
+// Los mensajes del juego no llegan a 1 KB.
+const MAX_MESSAGE = 64 * 1024;
+const MAX_BUFFERED = 1024 * 1024; // lo que se le guarda a quien no lee; al pasarlo se corta su conexión
 
 function out(ws, msg) {
-  if (ws && ws.readyState === ws.OPEN) ws.send(JSON.stringify(msg));
+  if (!ws || ws.readyState !== ws.OPEN) return;
+  if (ws.bufferedAmount > MAX_BUFFERED) return ws.terminate();
+  ws.send(JSON.stringify(msg));
 }
 
-const wss = new WebSocketServer({ server, path: '/ws' });
+const wss = new WebSocketServer({ server, path: '/ws', maxPayload: MAX_MESSAGE });
 
 wss.on('connection', (ws) => {
   ws.isAlive = true;
@@ -134,9 +139,10 @@ wss.on('connection', (ws) => {
       let code = typeof msg.room === 'string' && /^[A-Z]{4}$/.test(msg.room) ? msg.room : null;
       let room = code && rooms.get(code);
       let key = typeof msg.key === 'string' && /^[0-9a-f]{32}$/.test(msg.key) ? msg.key : null;
-      if (!code || (room && (room.host || room.key !== key))) code = newCode(), room = key = null;
+      if (!code || (room && (room.host || room.key !== key))) code = room = key = null;
       if (!room) {
-        if (rooms.size >= MAX_ROOMS) dropOldestRoom();
+        if (rooms.size >= MAX_ROOMS) return out(ws, { type: 'error', error: 'El servidor está lleno y no puede abrir otra sala. Esperá unos minutos y recargá esta página.' });
+        code ||= newCode();
         rooms.set(code, room = { key: key || crypto.randomBytes(16).toString('hex'), host: null, guests: new Map() });
       }
       clearTimeout(room.expiry);
@@ -184,7 +190,11 @@ wss.on('connection', (ws) => {
     if (ws.role === 'host' && room.host === ws) {
       room.host = null;
       for (const g of room.guests.values()) out(g, { type: 'host-left' });
-      room.expiry = setTimeout(() => rooms.delete(ws.room), ROOM_TTL);
+      room.expiry = setTimeout(() => {
+        rooms.delete(ws.room);
+        // Si quedaran abiertos, sus tiros le llegarían a la próxima PC que use este código.
+        for (const g of room.guests.values()) g.terminate();
+      }, ROOM_TTL);
     } else if (ws.role === 'guest' && room.guests.get(ws.id) === ws) {
       room.guests.delete(ws.id);
       out(room.host, { type: 'guest-leave', id: ws.id });

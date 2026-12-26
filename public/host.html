@@ -16,6 +16,7 @@
   #room { font-family: ui-monospace, monospace; color: #ffd166; }
   #status { font-size: 14px; color: #9aa4ae; }
   #status.bad { color: #ff6b6b; }
+  #rejected { padding: 14px 18px; background: #b91c1c; color: #fff; border-radius: 12px; font-size: 20px; font-weight: 600; }
   .join { display: flex; gap: 16px; align-items: center; }
   #qr { width: 180px; height: 180px; background: #fff; border-radius: 10px; padding: 6px; flex: none; }
   #link { font-size: 12px; word-break: break-all; color: #9aa4ae; }
@@ -73,7 +74,8 @@
   </fieldset>
   <div id="turn" role="status"><span class="dot"></span><span class="text"></span></div>
   <button id="end" hidden>Terminar partida</button>
-  <div class="join">
+  <div id="rejected" role="alert" hidden></div>
+  <div class="join" id="join">
     <img id="qr" alt="Código QR para unirse a la sala">
     <div>
       <h2>Escaneá para jugar</h2>
@@ -150,6 +152,8 @@ const net = connect({
   },
   onMessage(msg) {
     if (msg.type === 'room') {
+      $('rejected').hidden = true;
+      $('join').hidden = false;
       room = msg.room;
       key = msg.key;
       sessionStorage.setItem('host-room', room);
@@ -159,6 +163,11 @@ const net = connect({
       $('room').textContent = room;
       $('qr').src = `qr.svg?text=${encodeURIComponent(url)}`;
       $('link').href = $('link').textContent = url;
+    } else if (msg.type === 'error') {
+      // El servidor no le dio sala: el QR no serviría.
+      $('rejected').textContent = msg.error;
+      $('rejected').hidden = false;
+      $('join').hidden = true;
     } else if (msg.type === 'guest-join') {
       let p = players.find((q) => q.id === msg.id);
       if (!p) {
