@@ -280,14 +280,23 @@ let net;
 if (!room) {
   setStatus('Falta la sala: escaneá el QR de la pantalla.', 'bad');
 } else {
+  const join = { type: 'join', room, id };
+  let retryJoin;
+  let delay = 1000;
   net = connect({
-    hello: () => ({ type: 'join', room, id }),
+    hello: () => join,
     onStatus(s) {
+      clearTimeout(retryJoin);
       if (s !== 'conectado') setStatus(s === 'conectando' ? 'Conectando…' : 'Sin conexión, reintentando…', 'bad');
       else setStatus('Esperando a la pantalla…');
     },
     onMessage(msg) {
-      if (msg.type === 'error') setStatus(msg.error, 'bad');
+      // Solo si no existe la sala. Durante la reserva el servidor avisa al volver la PC.
+      if (msg.type === 'waiting') {
+        retryJoin = setTimeout(() => net.send(join), delay);
+        delay = Math.min(delay * 2, 15000);
+      } else if (msg.type === 'joined') delay = 1000;
+      else if (msg.type === 'error') setStatus(msg.error, 'bad');
       else if (msg.type === 'replaced') setStatus('Seguís jugando en otra pestaña de este celular.', 'bad');
       else if (msg.type === 'host-left') setStatus('La pantalla se desconectó, esperando…', 'bad');
       // "welcome" lo manda el host: recién ahí sabemos que la pantalla nos ve.
