@@ -16,10 +16,11 @@
 //   host  -> {type:'msg', to?, data}         a un guest (to) o a todos; el guest lo recibe como {type:'msg', data}
 //   srv   -> {type:'host-left'}              el host se fue
 //   srv   -> {type:'waiting'}                la sala todavía no existe; volver a enviar join más tarde
-//   srv   -> {type:'error', error}           mensaje no válido o servidor sin lugar para otra sala
+//   srv   -> {type:'error', error}           mensaje no válido, o sin lugar para otra sala en el servidor o para esa dirección
 
 const http = require('node:http');
 const fs = require('node:fs');
+const net = require('node:net');
 const path = require('node:path');
 const crypto = require('node:crypto');
 const { WebSocketServer } = require('ws');
@@ -59,6 +60,7 @@ async function handle(req, res) {
 const LOG_FILE = path.join(__dirname, 'logs', 'throws.jsonl');
 const MAX_LOG = 2 * 1024 * 1024;         // por envío; el tiro más largo que graba el celular ocupa menos de 1,5 MB
 const MAX_LOG_PENDING = 20 * 1024 * 1024; // de todos los envíos que se están recibiendo a la vez
+const LOG_TIMEOUT = 15_000;              // un envío que tarda más se corta, así no le ocupa el lugar a los demás
 const MAX_LOG_TOTAL = 100 * 1024 * 1024; // de todo el archivo; al llegar no se guarda más hasta que se borre o se mueva
 let logPending = 0;
 
@@ -72,7 +74,8 @@ function saveLog(req, res) {
   if (logSize() + length > MAX_LOG_TOTAL) return send(res, 507, 'text/plain', 'registro lleno');
   if (logPending + length > MAX_LOG_PENDING) return send(res, 503, 'text/plain', 'demasiados envíos a la vez');
   logPending += length;
-  req.on('close', () => { logPending -= length; }); // también si el envío se corta a la mitad
+  const timeout = setTimeout(() => req.destroy(), LOG_TIMEOUT);
+  req.on('close', () => { clearTimeout(timeout); logPending -= length; }); // también si el envío se corta a la mitad
   // Un solo buffer: guardar los pedazos por separado gasta mucha más memoria si llegan de a un byte.
   const body = Buffer.allocUnsafe(length);
   let received = 0;
@@ -99,11 +102,37 @@ function send(res, status, type, body) {
   res.end(body);
 }
 
-// room code -> { key, host: ws|null, guests: Map<id, ws>, expiry: timer }
+// room code -> { key, address: quién la creó, host: ws|null, guests: Map<id, ws>, expiry: timer }
 const rooms = new Map();
 // Cuánto se le guarda la sala a una PC desconectada. Mientras exista, nadie puede quedarse con su código sin la clave.
 const ROOM_TTL = 30 * 60 * 1000;
 const MAX_ROOMS = 10_000; // al llegar se rechazan salas nuevas; una reservada nunca se borra antes de tiempo
+const MAX_CLIENTS = 5000; // conexiones abiertas a la vez, entre PC y celulares
+
+// Una sola dirección no puede ocupar todo el servidor. Alcanza de sobra para las PC y los celulares de un bar.
+const MAX_ROOMS_PER_ADDRESS = 50; // cuenta también las reservadas
+const MAX_CLIENTS_PER_ADDRESS = 200;
+const usage = new Map(); // dirección -> { rooms, clients }
+
+function count(address, what, delta) {
+  if (!address) return;
+  const used = usage.get(address) || { rooms: 0, clients: 0 };
+  used[what] += delta;
+  if (used.rooms || used.clients) usage.set(address, used); else usage.delete(address);
+}
+
+// La dirección de internet de quien se conecta, o null si no se puede saber: en ese caso valen solo los límites totales.
+// X-Forwarded-For se lee solo si lo manda un proxy de esta misma máquina, y solo lo último, que es lo que agregó él:
+// lo demás lo puede inventar cualquiera.
+function addressOf(req) {
+  let address = req.socket.remoteAddress || '';
+  if (/^(::ffff:)?127\.|^::1$/.test(address)) address = (req.headers['x-forwarded-for'] || '').split(',').at(-1).trim();
+  address = address.replace(/^::ffff:/i, '');
+  if (!net.isIPv6(address)) return net.isIPv4(address) ? address : null;
+  // En IPv6 una sola persona puede tener hasta un /48 entero: se cuenta como una dirección.
+  const groups = address.split('::')[0].split(':');
+  return [0, 1, 2].map((i) => groups[i] || '0').join(':');
+}
 
 function newCode() {
   const letters = 'ABCDEFGHJKLMNPQRSTUVWXYZ';
@@ -116,7 +145,7 @@ function newCode() {
 const cleanName = (name) => String(name || '').trim().slice(0, 20);
 
 // Los mensajes del juego no llegan a 1 KB.
-const MAX_MESSAGE = 64 * 1024;
+const MAX_MESSAGE = 8 * 1024;
 const MAX_BUFFERED = 1024 * 1024; // lo que se le guarda a quien no lee; al pasarlo se corta su conexión
 
 function out(ws, msg) {
@@ -125,9 +154,18 @@ function out(ws, msg) {
   ws.send(JSON.stringify(msg));
 }
 
-const wss = new WebSocketServer({ server, path: '/ws', maxPayload: MAX_MESSAGE });
+const wss = new WebSocketServer({
+  server, path: '/ws', maxPayload: MAX_MESSAGE,
+  verifyClient({ req }, done) {
+    const full = wss.clients.size >= MAX_CLIENTS || usage.get(addressOf(req))?.clients >= MAX_CLIENTS_PER_ADDRESS;
+    done(!full, 503);
+  },
+});
 
-wss.on('connection', (ws) => {
+wss.on('connection', (ws, req) => {
+  const address = addressOf(req);
+  count(address, 'clients', 1);
+  ws.on('close', () => count(address, 'clients', -1));
   ws.isAlive = true;
   ws.on('pong', () => { ws.isAlive = true; });
   // Una trama inválida corta solo esta conexión; sin este listener cortaría el servidor.
@@ -147,8 +185,10 @@ wss.on('connection', (ws) => {
       if (!code || (room && (room.host || room.key !== key))) code = room = key = null;
       if (!room) {
         if (rooms.size >= MAX_ROOMS) return out(ws, { type: 'error', error: 'El servidor está lleno y no puede abrir otra sala. Esperá unos minutos y recargá esta página.' });
+        if (usage.get(address)?.rooms >= MAX_ROOMS_PER_ADDRESS) return out(ws, { type: 'error', error: 'Ya hay demasiadas salas abiertas desde esta red. Usá una de las que están abiertas, o esperá media hora y recargá esta página.' });
         code ||= newCode();
-        rooms.set(code, room = { key: key || crypto.randomBytes(16).toString('hex'), host: null, guests: new Map() });
+        count(address, 'rooms', 1);
+        rooms.set(code, room = { address, key: key || crypto.randomBytes(16).toString('hex'), host: null, guests: new Map() });
       }
       clearTimeout(room.expiry);
       room.host = ws;
@@ -180,6 +220,9 @@ wss.on('connection', (ws) => {
       return;
     }
 
+    // Si la PC viene muy atrasada, se corta al celular que le sigue mandando y no a ella.
+    if (ws.role === 'guest' && rooms.get(ws.room)?.host?.bufferedAmount > MAX_BUFFERED / 2) return ws.terminate();
+
     if (msg.type === 'name') {
       if (ws.role !== 'guest') return; // todavía no entró: el nombre va en su próximo join
       ws.name = cleanName(msg.name); // queda guardado para cuando la PC vuelva
@@ -206,6 +249,7 @@ wss.on('connection', (ws) => {
       for (const g of room.guests.values()) out(g, { type: 'host-left' });
       room.expiry = setTimeout(() => {
         rooms.delete(ws.room);
+        count(room.address, 'rooms', -1);
         // Si quedaran abiertos, sus tiros le llegarían a la próxima PC que use este código.
         for (const g of room.guests.values()) g.terminate();
       }, ROOM_TTL);
