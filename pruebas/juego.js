@@ -3,7 +3,7 @@
 const { test: base, expect } = require('@playwright/test');
 
 // Medidas de la pista en el dibujo (400 × 1000). El tejo sale de abajo y avanza hacia arriba.
-const PISTA = { x0: 40, x1: 360, y0: 40, y1: 960 };
+const PISTA = { x0: 20, x1: 380, y0: 40, y1: 960 };
 const LIMITE_AMARILLO = PISTA.y1 - (PISTA.y1 - PISTA.y0) / 3; // termina el primer tercio
 const SALIDA = { x: 200, y: 920 };
 const ALCANCE = 900; // distancia con fuerza 1

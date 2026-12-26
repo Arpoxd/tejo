@@ -427,6 +427,17 @@ test.describe('Desconexión', () => {
     await tercero.tirarSinPermiso();
   });
 
+  test('Por turnos, un celular nuevo no ocupa el lugar del jugador desconectado', async ({ juego }) => {
+    const { tiraAmarillo, otro } = await porTurnos(juego);
+    await tiraAmarillo.tirar(AMARILLO);
+    await otro.salir();
+    const [nuevo] = await juego.conectar();
+    await expect(nuevo.turno).toContainText(`${otro.nombre} se desconectó. Esperando que vuelva`);
+    await juego.nadiePuedeTirar();
+    await otro.entrar();
+    expect(await juego.leToca()).toBe(otro);
+  });
+
   test('Por turnos, si el que se fue vuelve, el juego sigue donde estaba', async ({ juego }) => {
     const { tiraAmarillo, otro } = await porTurnos(juego);
     await tiraAmarillo.tirar(AMARILLO);
