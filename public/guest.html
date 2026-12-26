@@ -190,8 +190,7 @@ let hold = null;          // medición en curso: { t0, peak, yaw, lastT, alpha0,
 let pickShownAt = 0;      // cuándo aparecieron los botones de modo
 let renamedAt = -Infinity; // cuándo se cerró "Cambiar nombre"
 let movedOnAt = -Infinity; // cuándo tocó un botón que puede dejar el de tirar bajo el dedo: entrar, cerrar "Cambiar nombre" o elegir el modo
-let startTimer = null;    // apretó el botón de tirar antes de TAP_GUARD_MS: la medición empieza al cumplirse, si lo sigue apretando
-const TAP_GUARD_MS = 600; // recién aparecidos, los botones no responden: puede ser el segundo toque del que estaba ahí. El de tirar responde si lo sigue apretando
+const TAP_GUARD_MS = 600; // recién aparecidos, los botones no responden: puede ser el segundo toque del que estaba ahí. El de tirar mide igual, pero no tira si lo suelta antes
 const TEJOS = 8;          // por jugador en cada partida, igual que en host.html
 const MAX_SAMPLES = 3000; // unos 50 s a 60 Hz
 
@@ -348,28 +347,13 @@ let fallbackTimer;
 $('throw').addEventListener('pointerdown', (e) => {
   if (!connected || !turn.canThrow) return;
   $('throw').setPointerCapture(e.pointerId);
-  // Si es el segundo toque de un doble toque, suelta antes y no tira. Si lo mantiene, quiere tirar.
-  const wait = TAP_GUARD_MS - (performance.now() - movedOnAt);
-  clearTimeout(startTimer);
-  if (wait > 0) startTimer = setTimeout(startHold, wait);
-  else startHold();
-});
-
-function startHold() {
-  startTimer = null;
   $('throw').classList.add('holding');
   $('result').textContent = '';
   hold = { t0: performance.now(), peak: 0, yaw: 0, lastT: null, alpha0: null, alpha: null, motion: [], orientation: [] };
   if (sensors !== 'on') fallbackTimer = setInterval(showMeasure, 50);
-}
+});
 
 function release(cancel) {
-  if (startTimer) {
-    clearTimeout(startTimer);
-    startTimer = null;
-    if (!cancel) $('result').textContent = 'Muy rápido, probá de nuevo.';
-    return;
-  }
   if (!hold) return;
   clearInterval(fallbackTimer);
   $('throw').classList.remove('holding');
@@ -385,10 +369,12 @@ function release(cancel) {
     motionSamples: h.motion.length, orientationSamples: h.orientation.length,
     intervalMs: iv.length ? iv.reduce((x, y) => x + y, 0) / iv.length : null,
   };
-  const outcome = cancel ? 'cancelled' : m.weak ? 'weak' : 'thrown';
+  const early = performance.now() - movedOnAt < TAP_GUARD_MS; // puede ser el segundo toque de un doble toque
+  const outcome = cancel ? 'cancelled' : early ? 'early' : m.weak ? 'weak' : 'thrown';
   saveLog({ outcome, room, guest: id, userAgent: navigator.userAgent, scale: { MIN_ACCEL, FULL_ACCEL, POWER_SOFT, AIM_DEADZONE, AIM_SOFT, MAX_AIM, FALLBACK_MS },
     result: { power: m.power, angle: m.angle, angleDeg: m.angle * 180 / Math.PI, ...debug }, motion: h.motion, orientation: h.orientation });
   if (cancel) return;
+  if (early) { $('result').textContent = 'Muy rápido, probá de nuevo.'; return; }
   if (m.weak) { $('result').textContent = 'Muy suave, probá de nuevo.'; return; }
   net.send({ type: 'msg', data: { type: 'throw', power: m.power, angle: m.angle, debug } });
   $('result').textContent = '¡Allá va!';
