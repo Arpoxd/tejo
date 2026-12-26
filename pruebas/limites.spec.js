@@ -272,36 +272,37 @@ test.describe('Límites por persona', () => {
     });
   }
 
-  // Llena lo que la PC no lee hasta que el servidor corta al que manda.
-  async function atrasar(ws, malo) {
-    ws.pause();
+  // Llena lo que la PC no recibe hasta que el servidor corta al que manda. Con dejar de leer no alcanza: el sistema puede
+  // aceptar lo pendiente un rato después, y la PC, apenas pasada del límite, vuelve a estar al día sin haber leído nada.
+  async function atrasar(servidor, ws, malo) {
+    await servidor.frenar(ws);
     while (malo.readyState === WebSocket.OPEN) {
       for (let i = 0; i < 100; i++) malo.send(JSON.stringify({ type: 'msg', data: 'x'.repeat(8000) }));
       await new Promise(setImmediate);
     }
   }
 
-  test('Entrar y salir sin parar tampoco corta a una PC lenta', async ({ pc, celular }) => {
+  test('Entrar y salir sin parar tampoco corta a una PC lenta', async ({ servidor, pc, celular }) => {
     const { ws, room } = await pc();
     const malo = await celular(room, 'malo');
-    await atrasar(ws, malo.ws);
+    await atrasar(servidor, ws, malo.ws);
     const recibidos = [];
     ws.on('message', (m) => recibidos.push(JSON.parse(m)));
     for (let vuelta = 0; vuelta < 40; vuelta++) {
       await varias(100, async (i) => { const c = await celular(room, '\u0001'.repeat(36) + i); c.ws.terminate(); });
     }
     expect(await celular(room, 'otro')).toMatchObject({ type: 'waiting' }); // sigue atrasada
-    ws.resume();
+    await servidor.soltar(ws);
     await expect.poll(async () => { const c = await celular(room, 'bueno'); return c.type; }).toBe('joined'); // al ponerse al día, entran
     await expect.poll(() => recibidos.some((m) => m.type === 'guest-join' && m.id === 'bueno')).toBe(true);
     expect(ws.readyState).toBe(WebSocket.OPEN);
   });
 
-  test('Con la PC atrasada por otro, el que juega bien no se corta y su tiro llega', async ({ pc, celular }) => {
+  test('Con la PC atrasada por otro, el que juega bien no se corta y su tiro llega', async ({ servidor, pc, celular }) => {
     const { ws, room } = await pc();
     const bueno = await celular(room, 'bueno');
     const malo = await celular(room, 'malo');
-    await atrasar(ws, malo.ws);
+    await atrasar(servidor, ws, malo.ws);
     const llega = new Promise((listo) => {
       ws.on('message', (m) => { const { from, data } = JSON.parse(m); if (from === 'bueno') listo(data); });
       ws.on('close', () => listo('PC cortada'));
@@ -309,7 +310,7 @@ test.describe('Límites por persona', () => {
     });
     bueno.ws.send(JSON.stringify({ type: 'msg', data: { type: 'throw', power: 0.5, angle: 0 } }));
     await new Promise((listo) => { bueno.ws.ping(); bueno.ws.once('pong', listo); bueno.ws.once('close', listo); });
-    ws.resume();
+    await servidor.soltar(ws);
     expect(await llega).toMatchObject({ type: 'throw', power: 0.5 });
     expect(bueno.ws.readyState).toBe(WebSocket.OPEN);
   });
