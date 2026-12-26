@@ -7,38 +7,53 @@ const WebSocket = require('ws');
 const { test: base } = require('./servidor.js');
 
 const RESERVA = 30 * 60 * 1000; // lo que se le guarda la sala a la PC
-const SALAS = 50, CONEXIONES = 200, CONEXIONES_TOTAL = 5000;
+const SALAS = 50, CELULARES = 200, CELULARES_TOTAL = 5000;
+const ESPERA_PING = 2000; // lo que el servidor espera a la conexión anterior de una PC
 
 const test = base.extend({
-  // Abre una conexión. `desde` es lo que manda el proxy en X-Forwarded-For. Devuelve null si el servidor la rechaza.
+  // Abre una conexión. `desde` es lo que manda el proxy en X-Forwarded-For.
   conexion: async ({ servidor }, use) => {
     const abiertas = [];
-    await use(async (desde, url = servidor.url) => {
-      const ws = new WebSocket(new URL('ws', url), { headers: desde ? { 'x-forwarded-for': desde } : {} });
+    await use(async (desde, url = servidor.url, opciones = {}) => {
+      const ws = new WebSocket(new URL('ws', url), { headers: desde ? { 'x-forwarded-for': desde } : {}, ...opciones });
       abiertas.push(ws);
       ws.on('error', () => {});
       ws.respuesta = async (msg) => {
         ws.send(JSON.stringify(msg));
         return JSON.parse((await once(ws, 'message'))[0]);
       };
-      return new Promise((listo) => {
-        ws.on('open', () => listo(ws));
-        ws.on('unexpected-response', (req, res) => { expect(res.statusCode).toBe(503); req.destroy(); listo(null); });
-      });
+      await once(ws, 'open');
+      return ws;
     });
     for (const ws of abiertas) ws.terminate();
   },
 
   // Una PC que pide una sala: { ws, type: 'room' o 'error', room, key }.
   pc: async ({ conexion }, use) => {
-    await use(async (desde, url, sala = {}) => {
-      const ws = await conexion(desde, url);
+    await use(async (desde, url, sala = {}, opciones) => {
+      const ws = await conexion(desde, url, opciones);
       return { ws, ...await ws.respuesta({ type: 'host', ...sala }) };
+    });
+  },
+
+  // Un celular que pide entrar: { ws, type: 'joined', 'host-left' o 'waiting', error }.
+  celular: async ({ conexion }, use) => {
+    await use(async (room, id, desde, opciones) => {
+      const ws = await conexion(desde, undefined, opciones);
+      return { ws, ...await ws.respuesta({ type: 'join', room, id }) };
     });
   },
 });
 
-const varias = (cantidad, abrir) => Promise.all(Array.from({ length: cantidad }, (_, i) => abrir(i)));
+// De a cien, para no pasar de lo que el sistema deja en la cola de conexiones nuevas.
+async function varias(cantidad, abrir) {
+  const todas = [];
+  while (todas.length < cantidad) {
+    const n = todas.length;
+    todas.push(...await Promise.all(Array.from({ length: Math.min(100, cantidad - n) }, (_, i) => abrir(n + i))));
+  }
+  return todas;
+}
 const cerrar = async (ws) => { ws.close(); await once(ws, 'close'); };
 
 // Esta máquina vista desde afuera: una conexión directa, sin proxy.
@@ -92,25 +107,118 @@ test.describe('Límites por persona', () => {
   });
 
   test('Si el proxy no dice la dirección, no se limita a todos juntos como si fueran una persona', async ({ pc }) => {
-    const salas = await varias(CONEXIONES + 1, () => pc());
-    expect(salas.filter((s) => s.type === 'room')).toHaveLength(CONEXIONES + 1);
+    const salas = await varias(CELULARES + 1, () => pc());
+    expect(salas.filter((s) => s.type === 'room')).toHaveLength(CELULARES + 1);
   });
 
-  test('Desde una dirección entran 200 conexiones y no más; al cerrar una, entra otra', async ({ conexion }) => {
-    const conexiones = await varias(CONEXIONES, () => conexion('1.1.1.1'));
-    expect(conexiones.filter(Boolean)).toHaveLength(CONEXIONES);
-    expect(await conexion('1.1.1.1')).toBeNull();
-    expect(await conexion('1.1.1.2')).not.toBeNull();
-    await cerrar(conexiones[0]);
-    await expect.poll(async () => !!await conexion('1.1.1.1')).toBe(true);
-    expect(await conexion('1.1.1.1')).toBeNull();
+  for (const [caso, total, desde] of [['sin saber la dirección', CELULARES_TOTAL + 200, undefined], ['desde la misma red', CELULARES + 100, '1.1.1.1']]) {
+    test(`Las conexiones que no hacen nada no dejan afuera a nadie, ${caso}`, async ({ conexion, pc, celular }) => {
+      const { ws, room, key } = await pc(desde);
+      const jugador = await celular(room, 'a', desde);
+      const vacias = await varias(total, () => conexion(desde));
+      expect(ws.readyState).toBe(WebSocket.OPEN);
+      expect(jugador.ws.readyState).toBe(WebSocket.OPEN);
+      await cerrar(ws);
+      await cerrar(jugador.ws);
+      expect(await pc(desde, undefined, { room, key })).toMatchObject({ type: 'room', room });
+      expect(await celular(room, 'a', desde)).toMatchObject({ type: 'joined' });
+      const nueva = await pc(desde);
+      expect(nueva).toMatchObject({ type: 'room' });
+      expect(await celular(nueva.room, 'b', desde)).toMatchObject({ type: 'joined' });
+      // El servidor cortó las que sobraban, empezando por la más vieja.
+      expect(vacias[0].readyState).toBe(WebSocket.CLOSED);
+      expect(vacias.at(-1).readyState).toBe(WebSocket.OPEN);
+      expect(vacias.filter((v) => v.readyState === WebSocket.OPEN).length).toBeLessThanOrEqual(desde ? 200 : 2000);
+    });
+  }
+
+  for (const [caso, total, desde, aviso] of [['el servidor', CELULARES_TOTAL, undefined, 'El servidor está lleno'], ['su red', CELULARES, '1.1.1.1', 'desde esta red']]) {
+    test(`Con ${caso} sin lugar para más celulares, los que ya jugaban y su PC vuelven`, async ({ servidor, pc, celular }) => {
+      const { ws, room, key } = await pc(desde);
+      const jugador = await celular(room, 'jugador', desde);
+      const otra = await pc('3.3.3.3');
+      const demas = await varias(total - 1, (i) => celular(otra.room, `c${i}`, desde));
+      expect(demas.filter((c) => c.type === 'joined')).toHaveLength(total - 1);
+      await cerrar(ws);
+      await cerrar(jugador.ws);
+      expect(await celular(room, 'nuevo', desde)).toMatchObject({ type: 'waiting', error: expect.stringContaining(aviso) });
+      if (desde) expect(await celular(room, 'de otra red', '1.1.1.2')).toMatchObject({ type: 'host-left' });
+      expect(await pc(desde, undefined, { room, key })).toMatchObject({ type: 'room', room });
+      const vuelto = await celular(room, 'jugador', desde);
+      expect(vuelto).toMatchObject({ type: 'joined' });
+      // También el que había entrado desde otra red y vuelve por la que está llena.
+      if (desde) expect(await celular(room, 'de otra red', desde)).toMatchObject({ type: 'joined' });
+
+      // El lugar se libera a los 30 minutos de irse, no antes.
+      await cerrar(vuelto.ws);
+      await expect.poll(async () => (await celular(room, 'nuevo', desde)).type).toBe('waiting');
+      await servidor.adelantar(RESERVA - 1);
+      expect(await celular(room, 'nuevo', desde)).toMatchObject({ type: 'waiting' });
+      await servidor.adelantar(1);
+      expect(await celular(room, 'nuevo', desde)).toMatchObject({ type: 'joined' });
+      expect(await celular(room, 'otro', desde)).toMatchObject({ type: 'waiting' });
+    });
+  }
+
+  test('Al vencer una sala se liberan los lugares de sus celulares', async ({ servidor, pc, celular }) => {
+    const { ws, room } = await pc('2.2.2.2');
+    const celulares = await varias(CELULARES, (i) => celular(room, `c${i}`, '1.1.1.1'));
+    const otra = await pc('2.2.2.2');
+    expect(await celular(otra.room, 'x', '1.1.1.1')).toMatchObject({ type: 'waiting' });
+    const aviso = once(celulares[0].ws, 'message'); // host-left: desde ahí corre la reserva
+    ws.close();
+    await aviso;
+    await servidor.adelantar(RESERVA);
+    expect((await varias(CELULARES, (i) => celular(otra.room, `d${i}`, '1.1.1.1'))).filter((c) => c.type === 'joined')).toHaveLength(CELULARES);
+    expect(await celular(otra.room, 'x', '1.1.1.1')).toMatchObject({ type: 'waiting' });
   });
 
-  test('El servidor acepta 5000 conexiones en total', async ({ conexion }) => {
-    let abiertas = 0;
-    while (abiertas < CONEXIONES_TOTAL) abiertas += (await varias(100, () => conexion())).filter(Boolean).length;
-    expect(abiertas).toBe(CONEXIONES_TOTAL);
-    expect(await conexion('1.1.1.1')).toBeNull();
+  test('El celular que no encuentra lugar lo dice, y entra solo cuando se libera', async ({ servidor, pc, celular, conexion, page }) => {
+    const url = urlDirecta(servidor);
+    const { ws, room } = await pc();
+    ws.on('message', (m) => { const { type, id } = JSON.parse(m); if (type === 'guest-join') ws.send(JSON.stringify({ type: 'msg', to: id, data: { type: 'welcome', name: 'Ana', color: '#fff' } })); });
+    const demas = await varias(CELULARES, async (i) => { const c = await conexion(undefined, url); await c.respuesta({ type: 'join', room, id: `c${i}` }); return c; });
+    await page.addInitScript(() => localStorage.setItem('guest-name', 'Ana'));
+    await page.goto(new URL(`guest?room=${room}`, url).href);
+    await expect(page.locator('#status')).toContainText('Ya hay demasiados celulares conectados desde esta red');
+    const salida = new Promise((listo) => ws.on('message', (m) => { if (JSON.parse(m).type === 'guest-leave') listo(); }));
+    demas[0].close();
+    await salida;
+    await servidor.adelantar(RESERVA);
+    await expect(page.locator('#status')).toContainText('Conectado como Ana', { timeout: 20_000 });
+  });
+
+  test('Una PC con 50 salas que pierde la red sin aviso recupera la suya con su clave', async ({ servidor, conexion, pc, celular }) => {
+    const { room, key } = await pc('1.1.1.1', undefined, {}, { autoPong: false }); // no contesta: para el servidor sigue abierta
+    const jugador = await celular(room, 'a', '1.1.1.1');
+    await varias(SALAS - 1, () => pc('1.1.1.1'));
+    const vuelve = await conexion('1.1.1.1');
+    const recibidos = [];
+    vuelve.on('message', (m) => recibidos.push(JSON.parse(m)));
+    vuelve.send(JSON.stringify({ type: 'host', room, key }));
+    await expect.poll(async () => { await servidor.adelantar(ESPERA_PING); return recibidos[0]; }).toMatchObject({ type: 'room', room, key });
+    jugador.ws.send(JSON.stringify({ type: 'msg', data: 'tiro' }));
+    await expect.poll(() => recibidos.slice(1)).toEqual([{ type: 'guest-join', id: 'a', name: '' }, { type: 'msg', from: 'a', data: 'tiro' }]);
+  });
+
+  test('Otra pestaña con la misma clave no le saca la sala a una PC que sigue conectada', async ({ pc, celular }) => {
+    const { ws, room, key } = await pc();
+    const otra = await pc(undefined, undefined, { room, key });
+    expect(otra).toMatchObject({ type: 'room', room: expect.not.stringMatching(room) });
+    expect(ws.readyState).toBe(WebSocket.OPEN);
+    const aviso = once(ws, 'message');
+    await celular(room, 'a');
+    expect(JSON.parse((await aviso)[0])).toMatchObject({ type: 'guest-join', id: 'a' });
+  });
+
+  test('Si se corta el wifi de un bar, sus 110 celulares vuelven enseguida aunque el servidor no se haya enterado', async ({ conexion, pc, celular }) => {
+    const muerta = { autoPong: false };
+    const salas = await varias(10, () => pc('1.1.1.1'));
+    await varias(110, (i) => celular(salas[i % 10].room, `c${i}`, '1.1.1.1', muerta));
+    await varias(190, () => conexion('1.1.1.1', undefined, muerta)); // y otras que no llegaron a entrar
+    const vueltos = await varias(110, (i) => celular(salas[i % 10].room, `c${i}`, '1.1.1.1'));
+    expect(vueltos.filter((c) => c.type === 'joined')).toHaveLength(110);
+    for (const { ws } of vueltos) expect(ws.readyState).toBe(WebSocket.OPEN);
   });
 
   test('Los envíos a /log que quedan a medias se cortan a los 15 segundos y dejan lugar', async ({ servidor }) => {
@@ -163,4 +271,46 @@ test.describe('Límites por persona', () => {
       expect(await aviso).toBe('sigue conectada');
     });
   }
+
+  // Llena lo que la PC no lee hasta que el servidor corta al que manda.
+  async function atrasar(ws, malo) {
+    ws.pause();
+    while (malo.readyState === WebSocket.OPEN) {
+      for (let i = 0; i < 100; i++) malo.send(JSON.stringify({ type: 'msg', data: 'x'.repeat(8000) }));
+      await new Promise(setImmediate);
+    }
+  }
+
+  test('Entrar y salir sin parar tampoco corta a una PC lenta', async ({ pc, celular }) => {
+    const { ws, room } = await pc();
+    const malo = await celular(room, 'malo');
+    await atrasar(ws, malo.ws);
+    const recibidos = [];
+    ws.on('message', (m) => recibidos.push(JSON.parse(m)));
+    for (let vuelta = 0; vuelta < 40; vuelta++) {
+      await varias(100, async (i) => { const c = await celular(room, '\u0001'.repeat(36) + i); c.ws.terminate(); });
+    }
+    expect(await celular(room, 'otro')).toMatchObject({ type: 'waiting' }); // sigue atrasada
+    ws.resume();
+    await expect.poll(async () => { const c = await celular(room, 'bueno'); return c.type; }).toBe('joined'); // al ponerse al día, entran
+    await expect.poll(() => recibidos.some((m) => m.type === 'guest-join' && m.id === 'bueno')).toBe(true);
+    expect(ws.readyState).toBe(WebSocket.OPEN);
+  });
+
+  test('Con la PC atrasada por otro, el que juega bien no se corta y su tiro llega', async ({ pc, celular }) => {
+    const { ws, room } = await pc();
+    const bueno = await celular(room, 'bueno');
+    const malo = await celular(room, 'malo');
+    await atrasar(ws, malo.ws);
+    const llega = new Promise((listo) => {
+      ws.on('message', (m) => { const { from, data } = JSON.parse(m); if (from === 'bueno') listo(data); });
+      ws.on('close', () => listo('PC cortada'));
+      bueno.ws.on('close', () => listo('jugador cortado'));
+    });
+    bueno.ws.send(JSON.stringify({ type: 'msg', data: { type: 'throw', power: 0.5, angle: 0 } }));
+    await new Promise((listo) => { bueno.ws.ping(); bueno.ws.once('pong', listo); bueno.ws.once('close', listo); });
+    ws.resume();
+    expect(await llega).toMatchObject({ type: 'throw', power: 0.5 });
+    expect(bueno.ws.readyState).toBe(WebSocket.OPEN);
+  });
 });
