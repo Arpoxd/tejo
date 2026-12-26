@@ -131,7 +131,7 @@ const ZONE_Y = LANE.y0 + (LANE.y1 - LANE.y0) * 2 / 3; // el amarillo vale en los
 const START = { x: 200, y: 920 };       // de dónde sale el tejo
 const MAX_DIST = 900;                   // distancia con fuerza 1
 const CM = 2;                           // centímetros por unidad: la pista mide unos 18 m
-const TEJO_R = 14, TARGET_R = 16, FLIGHT_MS = 900;
+const TEJO_R = 14, TARGET_R = 20, FLIGHT_MS = 900; // el aro blanco es parte del amarillo
 
 const ctx = $('canvas').getContext('2d');
 let room = sessionStorage.getItem('host-room'); // se recupera la sala si se recarga la página
@@ -141,7 +141,8 @@ let mode = null;    // 'single' o 'turns'; null mientras no se elige
 let solo;           // en single player, el que tira: no cambia hasta la partida siguiente
 let match;          // juego por turnos: { duel: [jugador, jugador], score: [0, 0], thrower: índice de quien tira el amarillo }
 let target, missed; // el amarillo en juego, y dónde cayó el último intento fuera de zona
-let landed, flying; // tejos en la pista y el que está en el aire (uno por vez)
+let landed, flying; // tejos en la pista y el tiro en curso (uno por vez)
+let slide;          // ese tiro, desde que toca la madera hasta que todo queda quieto
 
 const net = connect({
   hello: () => ({ type: 'host', room, key }),
@@ -331,30 +332,198 @@ function throwTejo(id, power, angle) {
   return true;
 }
 
-function land() {
+// El tiro quedó quieto, y con él todo lo que haya movido: se vuelven a medir todas las distancias.
+function land({ x, y, out }) {
   const t = flying;
-  const { x, y } = t.to;
   flying = null;
-  const inLane = x > LANE.x0 && x < LANE.x1 && y > LANE.y0 && y < LANE.y1;
   if (!t.yellow) {
-    landed.push({ ...t.to, id: t.id, name: t.name, color: t.color, inLane, dist: Math.hypot(x - target.x, y - target.y) * CM });
+    landed.push({ x, y, out, id: t.id, name: t.name, color: t.color });
+    for (const d of landed) d.dist = Math.hypot(d.x - target.x, d.y - target.y) * CM;
     const best = ranking()[0];
     if (mode === 'turns' && roundOver() && best) {
       // El ganador suma un punto y tira el amarillo en la partida siguiente.
       match.thrower = match.duel.findIndex((p) => p.id === best.id);
       match.score[match.thrower]++;
     }
-  } else if (inLane && y < ZONE_Y) {
-    target = t.to;
+  } else if (inside({ x, y }) && y < ZONE_Y) {
+    target = { x, y };
   } else {
-    missed = t.to;
+    missed = { x, y };
   }
   update();
 }
 
-// Solo cuentan los tejos que quedaron dentro de la pista.
-const ranking = () => landed.filter((t) => t.inLane).sort((a, b) => a.dist - b.dist).slice(0, 3);
+// Solo cuentan los tejos que no salieron de la pista.
+const ranking = () => landed.filter((t) => !t.out).sort((a, b) => a.dist - b.dist).slice(0, 3);
 const fmt = (cm) => (cm < 100 ? `${Math.round(cm)} cm` : `${(cm / 100).toFixed(2)} m`);
+
+// ---- Choques ----
+// El tejo cae un poco antes de donde frenaría sin chocar, se desliza y, si no toca a nadie, frena ahí.
+// Los tejos nunca quedan encimados. Unidades del canvas.
+
+const SLIDE = 0.2;       // parte del tiro que es deslizada: un tiro más fuerte desliza más y pega más fuerte
+const DECEL = 400;       // frenado sobre la madera, unidades/s²
+const BOUNCE = 0.9;      // cuánto rebota un tejo contra otro (todos pesan igual)
+const WALL_BOUNCE = 0.7; // cuánto rebota el amarillo en el borde verde
+const STEP = 1 / 600;    // paso de la simulación: ningún tejo avanza más de 1 unidad
+
+const inside = (d) => d.x > LANE.x0 && d.x < LANE.x1 && d.y > LANE.y0 && d.y < LANE.y1;
+const clamp = (v, min, max) => Math.min(max, Math.max(min, v));
+const moving = (discs) => discs.some((d) => d.vx || d.vy);
+
+// Dónde toca la madera y con qué velocidad arranca un tiro que sin chocar frenaría en `to`.
+function startSlide(to) {
+  const length = Math.hypot(to.x - START.x, to.y - START.y);
+  const ux = length ? (to.x - START.x) / length : 0, uy = length ? (to.y - START.y) / length : -1;
+  const slide = length * SLIDE;
+  const speed = Math.sqrt(2 * DECEL * slide);
+  return { x: to.x - ux * slide, y: to.y - uy * slide, vx: ux * speed, vy: uy * speed };
+}
+
+// El tejo tocó la madera: desde acá desliza y choca con lo que haya.
+function startSliding(shot, now) {
+  const disc = { ...startSlide(shot.to), r: shot.yellow ? TARGET_R : TEJO_R, yellow: shot.yellow };
+  const discs = landed.map((t) => Object.assign(t, { vx: 0, vy: 0, r: TEJO_R, hit: false }));
+  if (target) discs.push(Object.assign(target, { vx: 0, vy: 0, r: TARGET_R, yellow: true, hit: false }));
+  discs.push(disc);
+  for (const d of discs) if (d.yellow) d.wall = wall(d);
+  slide = { shot, disc, discs, last: now };
+  separate(discs); // si cae encima de otro, ya lo corre
+}
+
+function advance(now) {
+  let dt = Math.min(0.05, (now - slide.last) / 1000);
+  slide.last = now;
+  for (; dt > 0 && moving(slide.discs); dt -= STEP) stepDiscs(slide.discs);
+  if (moving(slide.discs)) return;
+  const { disc } = slide;
+  slide = null;
+  land(disc);
+}
+
+// Cada disco: { x, y, vx, vy, r, yellow, hit: chocó en este tiro, out: salió de la pista }.
+function stepDiscs(discs) {
+  for (const d of discs) {
+    const v = Math.hypot(d.vx, d.vy);
+    if (v > 1e-6) {
+      const t = Math.min(STEP, v / DECEL);
+      const s = v * t - (DECEL * t * t) / 2;
+      d.x += (d.vx / v) * s;
+      d.y += (d.vy / v) * s;
+      const k = (v - DECEL * t) / v;
+      d.vx *= k;
+      d.vy *= k;
+    } else d.vx = d.vy = 0;
+    if (d.out && d.hit) park(d);
+  }
+  separate(discs);
+}
+
+// Ningún tejo queda encima de otro: se corren y se pasan la velocidad.
+function separate(discs) {
+  for (let pass = 0; pass < 40; pass++) {
+    let touching = false;
+    for (const d of discs) if (!d.yellow && !d.out && !inside(d)) leave(d);
+    for (let i = 0; i < discs.length; i++) {
+      for (let j = i + 1; j < discs.length; j++) {
+        const a = discs[i], b = discs[j];
+        if (a.out || b.out) continue;
+        let dx = b.x - a.x, dy = b.y - a.y, dist = Math.hypot(dx, dy);
+        const gap = a.r + b.r - dist;
+        if (gap <= 1e-6) continue;
+        touching = true;
+        if (dist < 1e-6) { // cayó justo en el centro: sigue la dirección en la que venía
+          dx = a.vx - b.vx;
+          dy = a.vy - b.vy;
+          dist = Math.hypot(dx, dy);
+          if (!dist) { dx = 1; dist = 1; }
+        }
+        const nx = dx / dist, ny = dy / dist;
+        a.x -= (nx * gap) / 2; a.y -= (ny * gap) / 2;
+        b.x += (nx * gap) / 2; b.y += (ny * gap) / 2;
+        const closing = (a.vx - b.vx) * nx + (a.vy - b.vy) * ny;
+        if (closing > 0) {
+          const impulse = ((1 + BOUNCE) / 2) * closing;
+          a.vx -= impulse * nx; a.vy -= impulse * ny;
+          b.vx += impulse * nx; b.vy += impulse * ny;
+        }
+        a.hit = b.hit = true;
+      }
+    }
+    // Volver al borde puede crear un contacto que no estaba al revisar los pares.
+    for (const d of discs) if (d.yellow && d.hit && keepOnBoard(d)) touching = true;
+    if (!touching) break;
+  }
+  // Recién ahora los de afuera: se acomodan sin mover a los que siguen en juego.
+  const placed = discs.filter((d) => !d.out);
+  for (const d of discs) {
+    if (!d.out) continue;
+    moveAside(d, placed);
+    placed.push(d);
+  }
+}
+
+// Hasta dónde puede ir el centro del amarillo: [x mínimo, x máximo, y mínimo, y máximo].
+// Si quedó montado en el borde no se lo corre hacia adentro, solo no sale más.
+function wall(d) {
+  return [Math.min(LANE.x0 + d.r, d.x), Math.max(LANE.x1 - d.r, d.x), Math.min(LANE.y0 + d.r, d.y), Math.max(LANE.y1 - d.r, d.y)];
+}
+
+// El amarillo rebota en el borde verde. Devuelve si hubo que corregirlo.
+function keepOnBoard(d) {
+  const [x0, x1, y0, y1] = d.wall;
+  const x = clamp(d.x, x0, x1), y = clamp(d.y, y0, y1);
+  if (x === d.x && y === d.y) return false;
+  if (x !== d.x && (x - d.x) * d.vx < 0) d.vx *= -WALL_BOUNCE;
+  if (y !== d.y && (y - d.y) * d.vy < 0) d.vy *= -WALL_BOUNCE;
+  d.x = x;
+  d.y = y;
+  return true;
+}
+
+// Sale de la pista cuando su centro pasa el borde. No vuelve a entrar ni a contar.
+function leave(d) {
+  d.out = true;
+  if ((d.x <= LANE.x0 && d.vx > 0) || (d.x >= LANE.x1 && d.vx < 0)) d.vx = 0;
+  if ((d.y <= LANE.y0 && d.vy > 0) || (d.y >= LANE.y1 && d.vy < 0)) d.vy = 0;
+}
+
+// Hasta dónde puede ir un tejo de afuera sin salirse de la pantalla: [x mínimo, x máximo, y mínimo, y máximo].
+// A los costados hay poco lugar; arriba y abajo entra entero apenas afuera de la madera.
+function limits(d) {
+  const side = Math.max(0, LANE.x0 - d.r);
+  return [LANE.x0 - side, LANE.x1 + side, LANE.y0 - d.r, LANE.y1 + d.r];
+}
+
+// El que sacaron de un golpe queda entero a la vista, junto al borde.
+function park(d) {
+  const [x0, x1, y0, y1] = limits(d);
+  const x = clamp(d.x, x0, x1), y = clamp(d.y, y0, y1);
+  if (x !== d.x || y !== d.y) d.vx = d.vy = 0;
+  d.x = x;
+  d.y = y;
+}
+
+// Corre a un tejo de afuera, a lo largo del borde por el que salió, hasta el lugar libre más cercano.
+function moveAside(d, others) {
+  const sideways = Math.max(LANE.x0 - d.x, d.x - LANE.x1) >= Math.max(LANE.y0 - d.y, d.y - LANE.y1);
+  const along = sideways ? 'y' : 'x', across = sideways ? 'x' : 'y';
+  const taken = [];
+  for (const o of others) {
+    const reach = d.r + o.r, off = d[across] - o[across];
+    if (Math.abs(off) >= reach) continue;
+    const half = Math.sqrt(reach * reach - off * off);
+    taken.push([o[along] - half, o[along] + half]);
+  }
+  const free = (v) => taken.every(([from, to]) => v <= from + 1e-9 || v >= to - 1e-9);
+  if (free(d[along])) return;
+  // Sin pasarse de las esquinas, para que siga en la pantalla.
+  const [x0, x1, y0, y1] = limits(d);
+  const [min, max] = sideways ? [y0, y1] : [x0, x1];
+  const from = d[along];
+  const [spot] = taken.flat().filter((v) => v >= min && v <= max && free(v)).sort((a, b) => Math.abs(a - from) - Math.abs(b - from));
+  if (spot !== undefined) d[along] = spot;
+}
 
 // ---- Dibujo ----
 
@@ -461,72 +630,107 @@ function draw(now) {
   ctx.clearRect(0, 0, 400, 1000);
   ctx.drawImage(court, 0, 0);
 
-  if (target) disc(target.x, target.y, TARGET_R, YELLOW);
-  if (missed) disc(missed.x, missed.y, TARGET_R, YELLOW, 0.45);
+  if (slide && slide.shot !== flying) slide = null; // se cortó el juego en pleno tiro
+  if (slide) advance(now);
 
-  const top = ranking();
-  for (const t of landed) {
-    disc(t.x, t.y, TEJO_R, t.color, t.inLane ? 1 : 0.5);
-    const pos = top.indexOf(t);
-    if (pos >= 0) label(t.x, t.y, pos + 1);
-  }
+  // Lo que está apoyado en la pista. El que salió queda semitransparente.
+  const top = slide ? [] : ranking();
+  const resting = [];
+  if (target) resting.push({ x: target.x, y: target.y, r: TARGET_R, color: YELLOW });
+  if (missed) resting.push({ x: missed.x, y: missed.y, r: TARGET_R, color: YELLOW, alpha: 0.45 });
+  for (const t of landed) resting.push({ x: t.x, y: t.y, r: TEJO_R, color: t.color, alpha: t.out ? 0.5 : 1, pos: top.indexOf(t) });
+  if (slide) resting.push({ x: slide.disc.x, y: slide.disc.y, r: slide.disc.r, color: slide.shot.color, alpha: slide.disc.out ? 0.5 : 1 });
+  // Primero todas las sombras, así ninguna queda sobre otro tejo.
+  for (const d of resting) shadow(d.x, d.y, d.r, d.alpha);
+  for (const d of resting) disc(d.x, d.y, d.r, d.color, d.alpha);
+  for (const d of resting) if (d.pos >= 0) label(d.x, d.y - LIFT, d.pos + 1);
 
-  // En el aire: parábola, la altura agranda el tejo y aleja la sombra.
-  if (flying) {
+  // En el aire: parábola por encima de los demás, la altura agranda el tejo y aleja la sombra.
+  if (flying && !slide) {
     const t = flying;
     const r = t.yellow ? TARGET_R : TEJO_R;
+    const touch = startSlide(t.to);
     const k = Math.min(1, (now - t.t0) / FLIGHT_MS);
-    const x = START.x + (t.to.x - START.x) * k, y = START.y + (t.to.y - START.y) * k;
+    const x = START.x + (touch.x - START.x) * k, y = START.y + (touch.y - START.y) * k;
     const h = Math.sin(Math.PI * k) * (0.4 + t.power);
     ctx.fillStyle = '#0000004d';
     ctx.beginPath(); ctx.ellipse(x + h * 26, y + h * 26, r, r * 0.8, 0, 0, Math.PI * 2); ctx.fill();
-    disc(x, y, r * (1 + h * 0.8), t.color, 1, false);
-    if (k >= 1) land();
-  } else {
+    disc(x, y, r * (1 + h * 0.8), t.color);
+    if (k >= 1) startSliding(t, now);
+  } else if (!flying) {
     // El tejo que hay que tirar espera en la línea de lanzamiento.
     const p = current();
-    if (p && !paused() && !roundOver()) disc(START.x, START.y, target ? TEJO_R : TARGET_R, target ? p.color : YELLOW);
+    if (p && !paused() && !roundOver()) {
+      const r = target ? TEJO_R : TARGET_R;
+      shadow(START.x, START.y, r);
+      disc(START.x, START.y, r, target ? p.color : YELLOW);
+    }
   }
   requestAnimationFrame(draw);
 }
 
-function circle(x, y, r) {
+// Tejos de madera pintada, torneados. Cada uno se dibuja dentro de su círculo de choque: el círculo
+// entero es el canto y la cara queda corrida hacia arriba, así abajo se ven los 2 cm de alto.
+const LIFT = 2.8; // cuánto sube la cara de un tejo respecto del canto
+
+function ring(x, y, r, color, width) {
   ctx.beginPath(); ctx.arc(x, y, r, 0, Math.PI * 2);
+  if (width) { ctx.strokeStyle = color; ctx.lineWidth = width; ctx.stroke(); }
+  else { ctx.fillStyle = color; ctx.fill(); }
+}
+
+// Veta de la madera, apenas visible bajo la pintura.
+function grain(x, y, r) {
+  ctx.save();
+  ctx.beginPath(); ctx.arc(x, y, r, 0, Math.PI * 2); ctx.clip();
+  ctx.translate(x, y);
+  ctx.rotate(1.25);
+  for (let i = -3; i <= 3; i++) {
+    const off = (i * r) / 3.2 + (i % 2) * r * 0.07;
+    ctx.strokeStyle = i % 2 ? 'rgba(255,240,210,.15)' : 'rgba(45,20,0,.18)';
+    ctx.lineWidth = r * (i % 3 ? 0.07 : 0.12);
+    ctx.beginPath();
+    ctx.moveTo(-r, off);
+    ctx.bezierCurveTo(-r / 3, off - r * 0.22, r / 3, off + r * 0.2, r, off - r * 0.05);
+    ctx.stroke();
+  }
+  ctx.restore();
+}
+
+function shadow(x, y, r, alpha = 1) {
+  ctx.globalAlpha = alpha;
+  ring(x + 3.5, y + 4.5, r, '#1a0b0040');
+  ring(x + 2, y + 2.5, r, '#1a0b0052');
+  ctx.globalAlpha = 1;
 }
 
 // El amarillo se reconoce también sin el color: tiene una estrella y un aro blanco.
-function disc(x, y, r, color, alpha = 1, resting = true) {
+function disc(x, y, r, color, alpha = 1) {
+  const lift = (LIFT * r) / TEJO_R, face = r - lift, fy = y - lift;
   ctx.globalAlpha = alpha;
-  if (resting) { // sombra de apoyo sobre la madera
-    ctx.fillStyle = '#0005';
-    circle(x + 2, y + 4, r + 1); ctx.fill();
-  }
+
+  // Canto: la misma pintura, en sombra.
+  ring(x, y, r, color === YELLOW ? '#d48a00' : color);
+  if (color !== YELLOW) ring(x, y, r, '#0000006b');
+  ring(x, y, r - 0.75, '#160d05', 1.5);
+
+  // Cara
+  ring(x, fy, face, color);
+  grain(x, fy, face);
+  ring(x, fy, face - 0.5, '#ffffff66', 1); // filo: marca el alto también en el negro
+
   if (color === YELLOW) {
-    ctx.strokeStyle = '#17110a';
-    ctx.lineWidth = 7;
-    circle(x, y, r + 2); ctx.stroke();
-    ctx.strokeStyle = '#fff';
-    ctx.lineWidth = 3;
-    circle(x, y, r + 2); ctx.stroke();
-  }
-  ctx.fillStyle = color;
-  ctx.strokeStyle = '#17110a';
-  ctx.lineWidth = 3;
-  circle(x, y, r); ctx.fill(); ctx.stroke();
-  if (color === YELLOW) {
+    ring(x, fy, face - 1.8, '#fff', 2.8);
     ctx.fillStyle = '#4a3000';
     ctx.beginPath();
     for (let i = 0; i < 10; i++) {
-      const a = (i * Math.PI) / 5 - Math.PI / 2, d = r * (i % 2 ? 0.29 : 0.66);
-      ctx.lineTo(x + Math.cos(a) * d, y + Math.sin(a) * d);
+      const a = (i * Math.PI) / 5 - Math.PI / 2, d = (face - 3.2) * (i % 2 ? 0.34 : 0.82);
+      ctx.lineTo(x + Math.cos(a) * d, fy + Math.sin(a) * d);
     }
     ctx.fill();
-  } else {
-    ctx.strokeStyle = '#ffffff80';
-    ctx.lineWidth = 1.5;
-    circle(x, y, r - 3.5); ctx.stroke();
-    ctx.fillStyle = '#fff6';
-    circle(x - r * 0.3, y - r * 0.3, r * 0.3); ctx.fill();
+  } else { // una ranura hecha en el torno, por fuera del lugar del número
+    ring(x, fy, face * 0.75, '#0000008c', face * 0.1);
+    ring(x, fy + face * 0.06, face * 0.75, '#ffffff59', face * 0.05);
   }
   ctx.globalAlpha = 1;
 }

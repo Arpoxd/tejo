@@ -133,7 +133,11 @@ class Juego {
   async esperarCaida(celular) {
     await expect(this.turno).toContainText(`${celular.nombre} tiró`);
     await this.pc.clock.fastForward(1000); // adelanta el vuelo del tejo
-    await expect(this.turno).not.toContainText('tiró');
+    // Y el deslizamiento: cada cuadro avanza 50 ms como mucho, así que se adelanta de a uno.
+    await expect.poll(async () => {
+      await this.pc.clock.fastForward(50);
+      return this.turno.textContent();
+    }, { intervals: [1] }).not.toContain('tiró');
     await this.alDia();
   }
 
@@ -169,7 +173,7 @@ class Juego {
 
   // Por turnos: juega una partida entera, con el amarillo ya tirado, para que la gane `ganador`.
   // El ganador deja un solo tejo cerca, el tercero: a 50 del amarillo, pasado y al costado. Los otros siete
-  // quedan lejos. El rival deja siete a poco más de 60, uno justo al costado y el resto justo antes, y el último
+  // quedan lejos. El rival rodea al amarillo con siete a poco más de 60, sin apilarlos, y deja el último
   // más lejos que todos. Así gana la partida solo quien tiene el más cercano, midiendo en línea recta.
   // Devuelve quién tiró cada tejo.
   async jugarPartida(ganador) {
@@ -181,9 +185,11 @@ class Juego {
       tirados.set(c, n);
       orden.push(c.nombre);
       // [a la derecha, hacia el jugador] del amarillo; con signo menos, al revés.
+      const lejos = n < 3 ? n - 1 : n - 2; // 0 a 6, sin contar el tercero
+      const angulo = ([-30, 0, 30, 90, 60, 150, 120][n - 1] * Math.PI) / 180; // el rival rodea al amarillo
       const [dx, dy] = c === ganador
-        ? (n === 3 ? [-30, -40] : [30, 200 + n])
-        : (n === 1 ? [60, 0] : [0, n === 8 ? 300 : 60 + n]);
+        ? (n === 3 ? [-36, -35] : [lejos % 2 ? 130 : -130, 200 + 40 * Math.floor(lejos / 2)])
+        : (n === 8 ? [0, 400] : [(60 + n) * Math.cos(angulo), (60 + n) * Math.sin(angulo)]);
       await c.tirar({ x: AMARILLO.x + dx, y: AMARILLO.y + dy });
     }
     return orden;

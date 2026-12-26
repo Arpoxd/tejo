@@ -350,11 +350,11 @@ test.describe('Puntaje y mejor de 3', () => {
 
   test('Los tejos que caen fuera de la pista no cuentan', async ({ juego }) => {
     const { tiraAmarillo, otro } = await porTurnos(juego);
-    await tiraAmarillo.tirar({ x: PISTA.x1 - 5, y: 400 });
-    // Los de uno caen afuera, a 10 del amarillo; los del otro, adentro y mucho más lejos.
+    await tiraAmarillo.tirar({ x: PISTA.x1 - 45, y: 400 });
+    // Los de uno caen afuera, a 64 del amarillo; los del otro, adentro y más lejos.
     for (let i = 0; i < 8; i++) {
-      await otro.tirar({ x: PISTA.x1 + 5, y: 400 });
-      await tiraAmarillo.tirar({ x: 200, y: 400 });
+      await otro.tirar({ x: PISTA.x1 + 5, y: 440 });
+      await tiraAmarillo.tirar({ x: 60 + 40 * i, y: 560 });
     }
     expect(await marcador(juego, tiraAmarillo)).toEqual([1, 0]);
   });

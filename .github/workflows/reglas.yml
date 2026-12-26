@@ -22,3 +22,6 @@ jobs:
       - run: npm ci
       - run: npx playwright install --with-deps --only-shell chromium
       - run: npm test
+      - name: Reglas de los choques
+        if: ${{ !cancelled() }}
+        run: node --test dev/choques.test.js
