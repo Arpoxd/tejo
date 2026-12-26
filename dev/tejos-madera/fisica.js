@@ -10,7 +10,6 @@ const DECEL = 400;                         // frenado sobre la madera, unidades/
 const BOUNCE = 0.9;                        // cuánto rebota un tejo contra otro (todos pesan igual)
 const WALL_BOUNCE = 0.7;                   // cuánto rebota el amarillo en el borde verde
 const YELLOW_R = TARGET_R + 4;             // el aro blanco es parte del disco: nada lo puede pisar
-const FALL_TIME = 0.5;                     // segundos que tarda en caerse el que sale de la pista
 const STEP = 1 / 600;                      // paso de la simulación: ningún tejo avanza más de 1 unidad
 
 const inside = (d) => d.x > LANE.x0 && d.x < LANE.x1 && d.y > LANE.y0 && d.y < LANE.y1;
@@ -25,7 +24,7 @@ function startSlide(to) {
   return { x: to.x - ux * slide, y: to.y - uy * slide, vx: ux * speed, vy: uy * speed };
 }
 
-// Avanza un paso. Cada disco: { x, y, vx, vy, r, yellow, hit, out, fall }.
+// Avanza un paso. Cada disco: { x, y, vx, vy, r, yellow, hit, out }.
 function stepDiscs(discs, dt = STEP) {
   for (const d of discs) {
     const v = Math.hypot(d.vx, d.vy);
@@ -38,7 +37,7 @@ function stepDiscs(discs, dt = STEP) {
       d.vx *= k;
       d.vy *= k;
     } else d.vx = d.vy = 0;
-    if (d.out) d.fall = Math.min(1, (d.fall || 0) + dt / FALL_TIME);
+    if (d.out && d.hit) park(d);
   }
   separate(discs);
 }
@@ -47,8 +46,7 @@ function stepDiscs(discs, dt = STEP) {
 function separate(discs) {
   for (let pass = 0; pass < 40; pass++) {
     let touching = false;
-    // Sale de la pista cuando su centro pasa el borde, igual que hoy: se cae y ya no se toca con nadie.
-    for (const d of discs) if (!d.yellow && !inside(d)) d.out = true;
+    for (const d of discs) if (!d.yellow && !d.out && !inside(d)) leave(d);
     // El borde va antes de separar: si fuera después, podría dejar al amarillo encima de otro.
     for (const d of discs) if (d.yellow && d.hit) keepOnBoard(d);
     for (let i = 0; i < discs.length; i++) {
@@ -80,8 +78,59 @@ function separate(discs) {
         a.hit = b.hit = true;
       }
     }
-    if (!touching) return;
+    if (!touching) break;
   }
+  // Recién ahora los de afuera: se acomodan sin mover a los que siguen en juego.
+  const placed = discs.filter((d) => !d.out);
+  for (const d of discs) {
+    if (!d.out) continue;
+    moveAside(d, placed);
+    placed.push(d);
+  }
+}
+
+// Sale de la pista cuando su centro pasa el borde, igual que hoy. No vuelve a entrar ni a contar.
+function leave(d) {
+  d.out = true;
+  if ((d.x <= LANE.x0 && d.vx > 0) || (d.x >= LANE.x1 && d.vx < 0)) d.vx = 0;
+  if ((d.y <= LANE.y0 && d.vy > 0) || (d.y >= LANE.y1 && d.vy < 0)) d.vy = 0;
+}
+
+// Hasta dónde puede ir un tejo de afuera sin salirse de la pantalla: [x mínimo, x máximo, y mínimo, y máximo].
+// A los costados hay poco lugar; arriba y abajo entra entero apenas afuera de la madera.
+function limits(d) {
+  const side = Math.max(0, LANE.x0 - d.r);
+  return [LANE.x0 - side, LANE.x1 + side, LANE.y0 - d.r, LANE.y1 + d.r];
+}
+
+// El que sacaron de un golpe queda entero a la vista, junto al borde.
+function park(d) {
+  const [x0, x1, y0, y1] = limits(d);
+  const x = clamp(d.x, x0, x1), y = clamp(d.y, y0, y1);
+  if (x !== d.x || y !== d.y) d.vx = d.vy = 0;
+  d.x = x;
+  d.y = y;
+}
+
+// Corre a un tejo de afuera, a lo largo del borde por el que salió, hasta el lugar libre más cercano.
+function moveAside(d, others) {
+  const sideways = Math.max(LANE.x0 - d.x, d.x - LANE.x1) >= Math.max(LANE.y0 - d.y, d.y - LANE.y1);
+  const along = sideways ? 'y' : 'x', across = sideways ? 'x' : 'y';
+  const taken = [];
+  for (const o of others) {
+    const reach = d.r + o.r, off = d[across] - o[across];
+    if (Math.abs(off) >= reach) continue;
+    const half = Math.sqrt(reach * reach - off * off);
+    taken.push([o[along] - half, o[along] + half]);
+  }
+  const free = (v) => taken.every(([from, to]) => v <= from + 1e-9 || v >= to - 1e-9);
+  if (free(d[along])) return;
+  // Sin pasarse de las esquinas, para que siga en la pantalla.
+  const [x0, x1, y0, y1] = limits(d);
+  const [min, max] = sideways ? [y0, y1] : [x0, x1];
+  const from = d[along];
+  const [spot] = taken.flat().filter((v) => v >= min && v <= max && free(v)).sort((a, b) => Math.abs(a - from) - Math.abs(b - from));
+  if (spot !== undefined) d[along] = spot;
 }
 
 // El amarillo rebota en el borde verde y no sale.
@@ -93,4 +142,4 @@ function keepOnBoard(d) {
   d.y = y;
 }
 
-const moving = (discs) => discs.some((d) => d.vx || d.vy || (d.out && !(d.fall >= 1)));
+const moving = (discs) => discs.some((d) => d.vx || d.vy);

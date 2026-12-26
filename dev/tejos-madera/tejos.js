@@ -5,7 +5,7 @@
 const VARIANTS = {
   a: 'A · Laqueado',
   b: 'B · Canto de madera',
-  c: 'C · Torneado',
+  c: 'C · Torneado (elegida)',
 };
 const LIFT = 2.8; // cuánto sube la cara respecto del canto
 
@@ -56,7 +56,7 @@ function drawTejo(g, x, y, r, color, variant) {
 
   // Cara pintada
   ring(g, x, fy, face, color);
-  grain(g, x, fy, face, variant === 'c' ? 0.2 : 0.11);
+  grain(g, x, fy, face, variant === 'c' ? 0.15 : 0.11);
   if (variant === 'a') { // barniz brillante
     const gloss = g.createRadialGradient(x - face * 0.4, fy - face * 0.45, 0, x, fy, face);
     gloss.addColorStop(0, '#ffffff8c');
@@ -76,8 +76,8 @@ function drawTejo(g, x, y, r, color, variant) {
       g.lineTo(x + Math.cos(a) * d, fy + Math.sin(a) * d);
     }
     g.fill();
-  } else if (variant === 'c') { // una ranura hecha en el torno
-    ring(g, x, fy, face * 0.6, '#0000008c', face * 0.13);
-    ring(g, x, fy + face * 0.1, face * 0.6, '#ffffff73', face * 0.06);
+  } else if (variant === 'c') { // una ranura hecha en el torno, por fuera del lugar del número
+    ring(g, x, fy, face * 0.75, '#0000008c', face * 0.1);
+    ring(g, x, fy + face * 0.06, face * 0.75, '#ffffff59', face * 0.05);
   }
 }

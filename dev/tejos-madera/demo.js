@@ -30,7 +30,7 @@ const EXAMPLES = [
   },
   {
     name: 'Saca un tejo',
-    text: 'El rojo empuja al azul afuera: se cae y deja de contar.',
+    text: 'El rojo empuja al azul afuera: queda semitransparente y deja de contar.',
     target: [260, 260], resting: [[1, 363, 252], [0, 170, 330]],
     shot: { player: 0, to: [355, 195] },
   },

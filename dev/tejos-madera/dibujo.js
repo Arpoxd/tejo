@@ -3,7 +3,7 @@
 // fisica.js y tejos.js.
 
 let variant = new URLSearchParams(location.search).get('v');
-if (!VARIANTS[variant]) variant = 'a';
+if (!VARIANTS[variant]) variant = 'c';
 let showMoved = true; // marcar dónde estaban los tejos que movió el último tiro
 let slide = null;     // el tiro que ya tocó la madera: { shot, disc, discs, last }
 let moved = null;     // { landed, marks: [{ from, to, r }] }
@@ -68,21 +68,16 @@ function draw(now) {
   const top = slide ? [] : ranking();
   if (target) resting.push({ x: target.x, y: target.y, color: YELLOW });
   if (missed) resting.push({ x: missed.x, y: missed.y, color: YELLOW, alpha: 0.45 });
-  const falling = [];
-  const sliding = slide ? [{ ...slide.disc, color: slide.shot.color }] : [];
-  for (const t of [...landed, ...sliding]) {
-    if (slide ? t.out : !t.inLane) falling.push(t);
-    else resting.push({ x: t.x, y: t.y, color: t.color, pos: top.indexOf(t) });
-  }
+  // El que salió de la pista queda semitransparente, como en el juego.
+  for (const t of landed) resting.push({ x: t.x, y: t.y, color: t.color, alpha: (slide ? t.out : !t.inLane) ? 0.5 : 1, pos: top.indexOf(t) });
+  if (slide) resting.push({ x: slide.disc.x, y: slide.disc.y, color: slide.shot.color, alpha: slide.disc.out ? 0.5 : 1 });
 
   drawMoved();
-  // Los que salieron se achican y desaparecen por debajo de los demás.
-  for (const t of falling) {
-    const left = slide ? 1 - (t.fall || 0) : 0;
-    if (left > 0) disc(t.x, t.y, TEJO_R * (0.6 + 0.4 * left), t.color, left, false);
-  }
   // Primero todas las sombras, así ninguna queda sobre otro tejo.
-  for (const d of resting) drawShadow(ctx, d.x, d.y, sizeOf(d.color));
+  for (const d of resting) {
+    ctx.globalAlpha = d.alpha ?? 1;
+    drawShadow(ctx, d.x, d.y, sizeOf(d.color));
+  }
   for (const d of resting) disc(d.x, d.y, sizeOf(d.color), d.color, d.alpha, false);
   for (const d of resting) if (d.pos >= 0) label(d.x, d.y - LIFT, d.pos + 1);
 
