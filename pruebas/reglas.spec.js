@@ -427,6 +427,16 @@ test.describe('Nombres', () => {
     await escribirNombre(celular.page, 'Lean');
     await expect(otraPC.locator('#guests li:not(.empty)')).toHaveText(['Lean']);
   });
+
+  test('El nombre queda guardado en el celular: vuelve con él aunque la PC ya no lo recuerde', async ({ juego }) => {
+    const [celular] = await juego.conectarCon('Leandro');
+    await celular.salir(); // cierra la página
+    await juego.pc.reload(); // la PC vuelve a la misma sala, sin sus jugadores
+    await expect(juego.pc.locator('#status')).toHaveText('Servidor: conectado');
+    await expect(juego.conectados).toHaveCount(0);
+    await celular.entrar(); // no lo vuelve a escribir
+    await expect(juego.conectados).toHaveText(['Leandro']);
+  });
 });
 
 test.describe('Marcador en el celular', () => {
