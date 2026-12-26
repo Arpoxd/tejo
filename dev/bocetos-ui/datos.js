@@ -162,39 +162,51 @@ function label(x, y, n) {
 
 let ctx; // lo usan disc() y label()
 const query = new URLSearchParams(location.search);
-const ideas = query.get('ideas') !== '0'; // sin ideas nuevas: lo que el juego hace hoy, con otro diseño
-const players = [
-  { name: ideas ? 'Leandro' : 'Celular 1', color: '#e63946' },
-  { name: ideas ? 'Sofi' : 'Celular 2', color: '#2f6bff' },
-];
+// Las tres ideas nuevas se sacan por separado: ?sin=nombre,marcador,ganaste
+const off = (query.get('sin') || '').split(',');
+const has = (key) => !off.includes(key);
+// ?nombres=largos|repetidos|anchos|sin  (20 letras es el máximo que acepta el servidor)
+const NAMES = {
+  comunes: ['Leandro', 'Sofi', 'Martín'],
+  largos: ['María de los Ángeles', 'Juan Sebastián López', 'Maximiliano Giménez'],
+  repetidos: ['Sofi', 'Sofi 2', 'Sofi 3'],
+  anchos: ['W'.repeat(20), 'M'.repeat(20), 'O'.repeat(20)],
+  sin: ['Celular 1', 'Celular 2', 'Celular 3'],
+};
+const names = NAMES[has('nombre') ? query.get('nombres') || 'comunes' : 'sin'];
+// Los dos primeros juegan; el tercero mira.
+const players = ['#e63946', '#2f6bff', '#06d6a0'].map((color, i) => ({ name: names[i], color }));
 const target = { x: 212, y: 270 };
 // En orden de tiro: se turnan y empieza el segundo jugador, porque el primero tiró el amarillo.
 const THROWS = [
   [150, 430], [305, 350], [176, 279], [120, 190], [262, 232], [95, 620], [214, 232], [290, 130],
   [130, 720], [222, 305], [330, 520], [258, 300], [205, 560], [160, 250], [80, 380], [270, 420],
 ].map(([x, y], i) => ({ x, y, p: i % 2 ? 0 : 1, dist: Math.hypot(x - target.x, y - target.y) * CM }));
+const SINGLE = THROWS.filter((t) => t.p === 0); // single player: los 8 tiros del primero
 const fmt = (cm) => (cm < 100 ? `${Math.round(cm)} cm` : `${(cm / 100).toFixed(2)} m`);
 const ranking = (landed) => [...landed].sort((a, b) => a.dist - b.dist).slice(0, 3);
 const left = (landed, p) => 8 - landed.filter((t) => t.p === p).length;
 
-// Cancha quieta con los tejos caídos; "next" es el color del que espera en la línea de lanzamiento.
-function paintCourt(canvas, landed, next) {
+// Cancha quieta: tejos caídos, "next" es el que espera en la línea de lanzamiento y
+// "missed" dibuja el amarillo que cayó fuera de zona (sin amarillo en juego).
+function paintCourt(canvas, landed, { next, yellow = true, missed } = {}) {
   ctx = canvas.getContext('2d');
   ctx.drawImage(drawCourt(), 0, 0);
-  disc(target.x, target.y, TARGET_R, YELLOW);
+  if (yellow) disc(target.x, target.y, TARGET_R, YELLOW);
+  if (missed) disc(missed.x, missed.y, TARGET_R, YELLOW, 0.45);
   const top = ranking(landed);
   for (const t of landed) {
     disc(t.x, t.y, TEJO_R, players[t.p].color);
     const pos = top.indexOf(t);
     if (pos >= 0) label(t.x, t.y, pos + 1);
   }
-  if (next) disc(START.x, START.y, TEJO_R, next);
+  if (next) disc(START.x, START.y, next === YELLOW ? TARGET_R : TEJO_R, next);
 }
 
 const dot = (color) => `<span class="dot" style="background:${color}"></span>`;
 const discs = (color, n) => `<span class="discs">${Array.from({ length: 8 }, (_, i) => `<i ${i < n ? `style="background:${color}"` : 'class="used"'}></i>`).join('')}</span>`;
 // Marca de anotación: no es parte del diseño.
-const idea = () => (ideas ? '<em class="idea">idea nueva</em>' : '');
+const idea = (key) => (has(key) ? '<em class="idea">idea nueva</em>' : '');
 
 const style = ['a', 'b', 'c'].includes(query.get('estilo')) ? query.get('estilo') : 'a';
 document.documentElement.className = `estilo-${style}`;

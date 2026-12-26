@@ -9,32 +9,55 @@
 </head>
 <body class="celu">
 <script>
-// ?estilo=a|b|c  ?pantalla=nombre|modo|turno|espera|falta|final  ?ideas=0
+// ?estilo=a|b|c  ?pantalla=nombre|modo|turno|espera|falta|final  ?sin=…  ?nombres=…
+// Solo en el estilo B: nombre-vacio|modo-espera|aire|mira|pierde|single|single-final|pausa|pausa-mira|pausa-todos|sin-pantalla
 const view = query.get('pantalla') || 'turno';
-const [me, rival] = players;
-const best = ranking(THROWS)[0];
+const [first, rival, watcher] = players; // "first" es el primer celular conectado: elige el modo
+const me = { 'modo-espera': rival, pierde: rival, mira: watcher, 'pausa-mira': watcher, 'pausa-todos': watcher }[view] || first;
+const best = fmt(ranking(THROWS)[0].dist), bestSingle = fmt(ranking(SINGLE)[0].dist);
+const won = `${first.name} ganó la partida a ${best}. ¡${first.name} ganó el juego 2 a 0!`;
 
-const bar = `<div class="status">${view === 'nombre' ? 'Sala KTRZ' : `${dot(me.color)} Conectado como ${me.name} (sala KTRZ)`}</div>`;
+const naming = view.startsWith('nombre');
+const offline = view === 'sin-pantalla';
+const bar = `<div class="status${offline ? ' mal' : ''}">${offline ? 'La pantalla se desconectó, esperando…' : naming ? 'Sala KTRZ' : `${dot(me.color)} Conectado como ${me.name} (sala KTRZ)`}</div>`;
 const turn = (text, color, mine = '') => `<div class="turno ${mine}" style="--player:${color || 'transparent'}">${color ? dot(color) : ''}<span>${text}</span></div>`;
-// Marcador y tejos en el celular: hoy solo se ven en la pantalla.
-const board = (n, score) => (!ideas ? '' : `<section class="tablero">${idea()}${players.map((p, i) =>
-  `<div style="--player:${p.color}">${dot(p.color)}<span>${p.name}</span><b>${score[i]}</b>${n ? discs(p.color, left(THROWS.slice(0, n), i)) : ''}</div>`).join('')}</section>`);
-
-document.body.innerHTML = bar + {
-  nombre: `<main><section class="nombre">${idea()}<h1>Tejo</h1><h2>¿Cómo te llamás?</h2><input value="Leandro" aria-label="Tu nombre" readonly><button class="primario">Entrar a jugar</button></section></main>`,
-  modo: `${turn('Elegí el modo de juego.')}<main><div class="elegir"><button class="primario">Single player</button><button class="primario">Por turnos</button></div></main>`,
-  turno: `${turn('Tu turno: tirá tu tejo', me.color, 'mio')}<main>
+// Marcador y tejos en el celular: hoy solo se ven en la pantalla. score null: single player, un solo jugador.
+const board = (landed, score, tejos = true) => (!has('marcador') ? '' : `<section class="tablero">${idea('marcador')}${players.slice(0, score ? 2 : 1).map((p, i) =>
+  `<div style="--player:${p.color}">${dot(p.color)}<span class="name">${p.name}</span>${score ? `<b>${score[i]}</b>` : ''}${tejos ? discs(p.color, left(landed, i)) : ''}</div>`).join('')}</section>`);
+// Cuando no te toca tirar no hay botón: un tejo grande (punteado si no es de nadie) y qué está pasando.
+const wait = (color, text, extra = '') => `<main><div class="grande${color ? '' : ' vacio'}" style="--player:${color}"><span class="tejo"></span>${text ? `<h1>${text}</h1>` : ''}</div>${extra}</main>`;
+const throwing = (landed, score) => `${turn('Tu turno: tirá tu tejo', first.color, 'mio')}<main>
     <button class="tirar">Mantené<br>y tirá</button>
     <div class="medidores"><div class="medidor"><span>Fuerza</span><span>–</span><i></i></div><div class="medidor"><span>Dirección</span><span>–</span></div></div>
-    ${board(9, [1, 0])}
-    <p class="ayuda">Mantené el botón, hacé el movimiento de tirar el tejo y soltá al final. Girá el celular a la izquierda o a la derecha para apuntar.</p></main>`,
-  // Sin el botón gris: se ve de quién es el turno.
-  espera: `<main><div class="grande" style="--player:${rival.color}"><span class="tejo"></span><h1>Turno de ${rival.name}: tira su tejo</h1></div>${board(10, [1, 0])}</main>`,
-  falta: `<main><div class="grande vacio"><span class="tejo"></span><h1>Falta otro jugador: tiene que escanear el QR de la pantalla.</h1></div><button class="secundario">Elegir otro modo</button></main>`,
-  final: `<main><div class="grande gano" style="--player:${me.color}"><span class="tejo"></span>
-    ${ideas ? `<h2>¡Ganaste! ${idea()}</h2>` : ''}<h1>${players[best.p].name} ganó la partida a ${fmt(best.dist)}. ¡${me.name} ganó el juego 2 a 0!</h1></div>
-    ${board(0, [2, 0])}<button class="secundario">Elegir otro modo</button></main>`,
-}[view] + (view === 'nombre' ? '' : `<div class="sensores">Sensores activos</div>`);
+    ${board(landed, score)}
+    <p class="ayuda">Mantené el botón, hacé el movimiento de tirar el tejo y soltá al final. Girá el celular a la izquierda o a la derecha para apuntar.</p></main>`;
+const name = (value) => `<main><section class="nombre">${idea('nombre')}<h1>Tejo</h1><h2>¿Cómo te llamás?</h2><input value="${value}" placeholder="Tu nombre" maxlength="20" aria-label="Tu nombre" readonly><button class="primario">Entrar a jugar</button><p>Si no escribís nada, te llamás “Celular” y un número.</p></section></main>`;
+const back = '<button class="secundario">Elegir otro modo</button>';
+const end = '<button class="terminar">Terminar partida</button>';
+const gone = `${rival.name} se desconectó. Esperando que vuelva…`;
+
+// Los textos son los que arma hoy public/host.html.
+document.body.innerHTML = bar + {
+  nombre: () => name(first.name),
+  'nombre-vacio': () => name(''),
+  modo: () => `${turn('Elegí el modo de juego.')}<main><div class="elegir"><button class="primario">Single player</button><button class="primario">Por turnos</button></div></main>`,
+  'modo-espera': () => wait(null, `${first.name} está eligiendo el modo de juego.`),
+  turno: () => throwing(THROWS.slice(0, 9), [1, 0]),
+  aire: () => wait(first.color, `${first.name} tiró su tejo…`, `<p class="alla">¡Allá va!</p>${board(THROWS.slice(0, 10), [1, 0])}`),
+  espera: () => wait(rival.color, `Turno de ${rival.name}: tira su tejo`, board(THROWS.slice(0, 10), [1, 0])),
+  mira: () => wait(first.color, `Estás mirando. Turno de ${first.name}: tira su tejo`, board(THROWS.slice(0, 9), [1, 0])),
+  falta: () => wait(null, 'Falta otro jugador: tiene que escanear el QR de la pantalla.', back),
+  final: () => `<main><div class="grande gano" style="--player:${first.color}"><span class="tejo"></span>
+    ${has('ganaste') ? `<h2>¡Ganaste!</h2>${idea('ganaste')}` : ''}<h1>${won}</h1></div>${board([], [2, 0], false)}${back}</main>`,
+  // El que pierde: el tejo y el nombre del ganador. No elige el modo (no fue el primero en entrar).
+  pierde: () => wait(first.color, won, board([], [2, 0], false)),
+  single: () => throwing(SINGLE.slice(0, 5), null),
+  'single-final': () => wait(first.color, `Fin de la partida. Ganó ${first.name} a ${bestSingle}.`, back),
+  pausa: () => wait(null, gone, board(THROWS.slice(0, 9), [1, 0]) + end),
+  'pausa-mira': () => wait(null, gone, board(THROWS.slice(0, 9), [1, 0])),
+  'pausa-todos': () => wait(null, 'Los dos jugadores se desconectaron. Esperando que vuelvan…', end),
+  'sin-pantalla': () => wait(null, ''),
+}[view]() + (naming ? '' : `<div class="sensores">Sensores activos</div>`);
 
 document.body.style.setProperty('--grass', `url(${grassTile(240).toDataURL()})`);
 </script>

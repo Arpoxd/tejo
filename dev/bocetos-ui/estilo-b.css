@@ -9,15 +9,15 @@ h2 { font-size: 1rem; color: var(--mute); letter-spacing: .12em; }
 
 /* Pantalla */
 html:has(.pc) { font-size: min(1.25vw, 2.222vh); }
-.pc { display: grid; grid-template-columns: 1fr 19rem 1fr; grid-template-rows: minmax(0, 1fr) auto; grid-template-areas: "izq campo der" "franja franja franja"; }
+.pc { display: grid; grid-template-columns: minmax(0, 1fr) 19rem minmax(0, 1fr); grid-template-rows: minmax(0, 1fr) auto; grid-template-areas: "izq campo der" "franja franja franja"; }
 .izq { grid-area: izq; } .pc .campo { grid-area: campo; padding: .4rem 0; } .der { grid-area: der; }
 .lado { display: flex; flex-direction: column; justify-content: space-between; gap: .7rem; padding: 1rem; min-height: 0; }
-.sala, .unirse, .jugador, .ranking, .modos { background: var(--ink); border-radius: .4rem; box-shadow: 0 .4rem 1.2rem #0007; }
+.sala, .unirse, .jugador, .ranking, .modos { min-width: 0; background: var(--ink); border-radius: .4rem; box-shadow: 0 .4rem 1.2rem #0007; }
 .sala { padding: .6rem 1rem; border-left: .4rem solid var(--lime); }
 .sala h1 { font-size: 2rem; line-height: 1.05; }
 .sala small { color: var(--mute); font-size: 1rem; }
 .jugador { display: flex; flex-direction: column; align-items: center; gap: .1rem; padding: .7rem 1rem .9rem; border-top: .5rem solid var(--player); }
-.jugador h3 { font-size: 2.4rem; display: flex; align-items: center; gap: .5rem; }
+.jugador h3 { font-size: 2.4rem; display: flex; align-items: center; justify-content: center; gap: .5rem; max-width: 100%; }
 .jugador h3 .dot { width: .7em; height: .7em; }
 .jugador strong { font-size: 7.5rem; font-weight: 800; line-height: .95; }
 .jugador.activo { outline: .22rem solid var(--lime); }
@@ -45,6 +45,29 @@ html:has(.pc) { font-size: min(1.25vw, 2.222vh); }
 .final h3 { flex: 1; font-size: 2.1rem; line-height: 1.05; }
 .final button { padding: .7rem 1.4rem; border-radius: .3rem; background: var(--lime); color: var(--ink); font-size: 1.5rem; font-weight: 800; }
 .aviso { align-self: center; max-width: 15rem; margin-right: 1rem; padding: .3rem .9rem; border-left: .3rem solid var(--lime); background: #17223a; font-size: 1.15rem; line-height: 1.15; }
+.jugador.ausente { border-top-style: dashed; }
+.jugador.ausente :is(h3, strong, .discs) { opacity: .35; }
+.jugador.ausente small { color: #ffb020; }
+.ranking .vacio { color: var(--mute); font-size: 1.15rem; }
+.jugador h3 span:not(.dot) { min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.unirse > div { min-width: 0; }
+.unirse.sola { flex: 1; flex-direction: column; justify-content: center; text-align: center; }
+.unirse.sola .qr { width: 17rem; height: 17rem; }
+.unirse.sola .conectados { justify-content: center; }
+.elegir-modo { flex: 1; display: flex; flex-direction: column; justify-content: center; gap: 1.2rem; }
+.elegir-modo button { padding: 2.2rem 1rem; border-radius: .4rem; background: var(--lime); color: var(--ink); font-size: 3rem; font-weight: 800; box-shadow: 0 .4rem 1.2rem #0007; }
+.franja .turno { min-width: 0; padding: .3rem 1rem; line-height: 1.05; text-align: center; }
+.franja .final { min-width: 0; }
+.final button, .terminar { flex: none; }
+.terminar { background: #d92d3a; color: #fff; border-radius: .3rem; font-weight: 800; text-transform: uppercase; }
+.franja .terminar { align-self: center; margin-right: 1.5rem; padding: .7rem 1.4rem; font-size: 1.5rem; }
+.velo { position: fixed; inset: 0; display: grid; place-items: center; background: #000b; }
+.dialogo { width: 30rem; padding: 1.5rem 1.8rem; background: var(--ink); border-top: .4rem solid var(--lime); border-radius: .4rem; }
+.dialogo h3 { font-size: 2.2rem; }
+.dialogo p { margin: .5rem 0 1.3rem; font-size: 1.3rem; color: var(--mute); }
+.dialogo div { display: flex; gap: .8rem; }
+.dialogo button { flex: 1; padding: .7rem; border-radius: .3rem; font-size: 1.3rem; font-weight: 800; }
+.dialogo .seguir { background: var(--lime); color: var(--ink); }
 
 /* Celular */
 .celu { background: var(--ink); font-size: 20px; }
@@ -64,5 +87,27 @@ html:has(.pc) { font-size: min(1.25vw, 2.222vh); }
 .tablero { gap: 0; background: #17223a; border-radius: 6px; padding: 6px 14px; }
 .tablero > div { padding: 5px 0; border-left: 0; }
 .tablero b { font-size: 36px; }
-.grande h1 { font-size: 32px; line-height: 1.1; }
+.grande h1 { font-size: clamp(22px, 8vw, 32px); line-height: 1.1; max-width: 100%; }
 .grande h2 { font-size: 64px; font-weight: 800; color: var(--lime); line-height: 1; }
+.celu .terminar { padding: 16px 28px; font-size: 24px; border-radius: 6px; }
+.status.mal { background: #b91c1c; color: #fff; }
+.alla { font-size: 30px; font-weight: 800; color: var(--lime); text-transform: uppercase; }
+.nombre p { font-size: 17px; font-weight: 500; color: var(--mute); }
+.nombre input { min-width: 0; }
+/* Celulares chicos (320 × 568). */
+@media (max-height: 600px) {
+  body.celu .turno { padding: 8px 12px; font-size: 22px; }
+  body.celu .status { padding: 6px; font-size: 15px; }
+  body.celu .sensores { padding: 4px; font-size: 13px; }
+  body.celu .tirar { width: 140px; font-size: 26px; border-width: 7px; }
+  body.celu .medidor i { height: 8px; }
+  body.celu .tablero > div { padding: 2px 0; }
+  body.celu .tablero b { font-size: 26px; }
+  body.celu .grande h1 { font-size: 22px; }
+  body.celu .grande h2 { font-size: 44px; }
+}
+/* Celulares bajos (360 × 640) con nombres largos. */
+@media (max-height: 680px) {
+  body.celu .turno.mio { font-size: 26px; }
+  body.celu .grande h1 { font-size: 24px; }
+}

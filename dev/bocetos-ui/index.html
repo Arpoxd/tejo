@@ -10,7 +10,7 @@
   * { box-sizing: border-box; }
   body { margin: 0; background: #15181c; color: #eef1f4; font: 16px/1.4 system-ui, sans-serif; }
   nav { position: sticky; top: 0; z-index: 1; display: flex; flex-wrap: wrap; align-items: center; gap: 10px 20px; padding: 10px 16px; background: #22272e; }
-  nav div { display: flex; flex-wrap: wrap; gap: 6px; }
+  nav div { display: flex; flex-wrap: wrap; align-items: center; gap: 6px; }
   button { padding: 8px 14px; border: 0; border-radius: 8px; background: #343b45; color: #eef1f4; font: inherit; font-weight: 600; cursor: pointer; }
   button[aria-pressed=true] { background: #eef1f4; color: #15181c; }
   main { padding: 16px; }
@@ -35,47 +35,75 @@
 </nav>
 <main></main>
 <script>
-const STYLES = { a: 'A · Pizarrón de club', b: 'B · Transmisión deportiva', c: 'C · Tarde de verano' };
+const STYLES = { b: 'B · Transmisión deportiva (elegido)', a: 'A · Pizarrón de club', c: 'C · Tarde de verano' };
+const IDEAS = { nombre: 'Escribir el nombre', marcador: 'Marcador en el celular', ganaste: '¡Ganaste!' };
+// Pantallas que se dibujaron en los tres estilos, para compararlos.
 const PCS = { jugando: 'Pantalla: partida por turnos', final: 'Pantalla: fin del juego' };
 const PHONES = { modo: 'Elegir el modo', turno: 'Tu turno', espera: 'Turno del otro', falta: 'Falta un jugador', final: 'Fin del juego', nombre: 'Escribir el nombre (idea nueva)' };
+// El estilo elegido, completo.
+const B_PCS = {
+  modo: 'Elegir el modo', jugando: 'Por turnos: jugando', fuera: 'El amarillo cayó fuera de zona', final: 'Por turnos: fin del juego',
+  single: 'Single player: jugando', 'single-final': 'Single player: fin', pausa: 'Pausa: se desconectó un jugador', cambiar: 'Confirmar el cambio de modo',
+};
+const B_PHONES = {
+  'Celular: antes de jugar': { nombre: 'Escribir el nombre (idea nueva)', 'nombre-vacio': 'Sin escribir nada (idea nueva)', modo: 'Elegir el modo', 'modo-espera': 'Otro elige el modo', falta: 'Falta un jugador' },
+  'Celular: por turnos': { turno: 'Tu turno', aire: 'Tiro en el aire', espera: 'Turno del otro', mira: 'El que mira', final: 'Fin: el que gana', pierde: 'Fin: el que pierde' },
+  'Celular: single player': { single: 'Tu turno', 'single-final': 'Fin de la partida' },
+  'Celular: pausa y conexión': { pausa: 'Pausa: el que quedó', 'pausa-mira': 'Pausa: el que mira (sin botón)', 'pausa-todos': 'Se fueron los dos: el que mira', 'sin-pantalla': 'Se desconectó la PC' },
+};
+const NOMBRES = [
+  ['pc', 'jugando', 'largos', 'Nombres de 20 letras'], ['pc', 'jugando', 'repetidos', 'Dos con el mismo nombre'], ['pc', 'jugando', 'sin', 'Nadie escribió su nombre'],
+  ['celu', 'turno', 'largos', 'Nombres de 20 letras'], ['celu', 'pierde', 'largos', 'Nombres de 20 letras, al final'], ['celu', 'mira', 'repetidos', 'Nombres repetidos'],
+];
 const params = new URLSearchParams(location.search);
-let view = params.get('ver') || 'todos', ideas = params.get('ideas') !== '0';
+let view = params.get('ver') || 'b';
+const off = new Set((params.get('sin') || '').split(',').filter((k) => k in IDEAS));
 
-function frame(kind, style, value, caption) {
+function frame(kind, style, value, caption, names) {
   const [w, h] = kind === 'pc' ? [1280, 720] : [390, 740];
-  const src = `${kind}.html?estilo=${style}&${kind === 'pc' ? 'estado' : 'pantalla'}=${value}${ideas ? '' : '&ideas=0'}`;
+  const src = `${kind}.html?estilo=${style}&${kind === 'pc' ? 'estado' : 'pantalla'}=${value}${names ? `&nombres=${names}` : ''}${off.size ? `&sin=${[...off]}` : ''}`;
   return `<figure><figcaption>${caption}<a href="${src}" target="_blank">Abrir sola</a></figcaption>
     <div class="marco" style="aspect-ratio:${w}/${h}${kind === 'pc' ? '' : ';max-width:390px'}"><iframe src="${src}" width="${w}" height="${h}" data-w="${w}" title="${caption}" loading="lazy"></iframe></div></figure>`;
 }
+const row = (title, cls, frames, min) => `<h2>${title}</h2><div class="fila ${cls}"${min ? ` style="--min:${min}px"` : ''}>${frames.join('')}</div>`;
+// Sin la idea del nombre no existe la pantalla para escribirlo.
+const phones = (screens) => Object.entries(screens).filter(([k]) => !off.has('nombre') || !k.startsWith('nombre'));
 
 function render() {
-  const phones = Object.entries(PHONES).filter(([k]) => ideas || k !== 'nombre');
   const main = document.querySelector('main');
   if (view === 'todos') {
     // Comparar: cada pantalla con los tres estilos juntos.
     main.innerHTML = [
-      ...Object.entries(PCS).map(([k, t]) => `<h2>${t}</h2><div class="fila pcs" style="--min:380px">${Object.entries(STYLES).map(([s, n]) => frame('pc', s, k, n)).join('')}</div>`),
-      ...phones.map(([k, t]) => `<h2>Celular: ${t}</h2><div class="fila celus">${Object.entries(STYLES).map(([s, n]) => frame('celu', s, k, n)).join('')}</div>`),
+      ...Object.entries(PCS).map(([k, t]) => row(t, 'pcs', Object.entries(STYLES).map(([s, n]) => frame('pc', s, k, n)), 380)),
+      ...phones(PHONES).map(([k, t]) => row(`Celular: ${t}`, 'celus', Object.entries(STYLES).map(([s, n]) => frame('celu', s, k, n)))),
+    ].join('');
+  } else if (view === 'b') {
+    main.innerHTML = [
+      row('Pantalla', 'pcs', Object.entries(B_PCS).map(([k, t]) => frame('pc', 'b', k, t)), 560),
+      ...Object.entries(B_PHONES).map(([title, screens]) => row(title, 'celus', phones(screens).map(([k, t]) => frame('celu', 'b', k, t)))),
+      // Sin la idea del nombre, todos se llaman "Celular N": no hay casos de nombres que mostrar.
+      ...(off.has('nombre') ? [] : ['pc', 'celu'].map((kind) => row(`Nombres: ${kind === 'pc' ? 'pantalla' : 'celular'}`, kind === 'pc' ? 'pcs' : 'celus',
+        NOMBRES.filter(([k]) => k === kind).map(([, value, names, t]) => frame(kind, 'b', value, t, names)), kind === 'pc' ? 420 : 0))),
     ].join('');
   } else {
-    main.innerHTML = `<h2>${STYLES[view]}</h2><div class="fila pcs" style="--min:560px">${Object.entries(PCS).map(([k, t]) => frame('pc', view, k, t)).join('')}</div>
-      <h2>En el celular</h2><div class="fila celus">${phones.map(([k, t]) => frame('celu', view, k, t)).join('')}</div>`;
+    main.innerHTML = row(STYLES[view], 'pcs', Object.entries(PCS).map(([k, t]) => frame('pc', view, k, t)), 560)
+      + row('En el celular', 'celus', phones(PHONES).map(([k, t]) => frame('celu', view, k, t)));
   }
   for (const box of main.querySelectorAll('.marco')) observer.observe(box);
-  buttons('vista', { todos: 'Comparar los tres', ...STYLES }, view, (v) => (view = v));
-  buttons('ideas', { si: 'Con ideas nuevas', no: 'Solo lo que el juego hace hoy' }, ideas ? 'si' : 'no', (v) => (ideas = v === 'si'));
+  buttons('vista', { ...STYLES, todos: 'Comparar los tres' }, (v) => v === view, (v) => (view = v));
+  buttons('ideas', IDEAS, (k) => !off.has(k), (k) => (off.has(k) ? off.delete(k) : off.add(k)));
 }
 
-function buttons(id, options, selected, set) {
+function buttons(id, options, pressed, click) {
   const box = document.getElementById(id);
-  box.innerHTML = '';
-  for (const [value, text] of Object.entries(options).sort(([x], [y]) => (x === 'todos' ? -1 : y === 'todos' ? 1 : 0))) {
+  box.innerHTML = id === 'ideas' ? '<span>Ideas nuevas:</span>' : '';
+  for (const [value, text] of Object.entries(options)) {
     const b = document.createElement('button');
     b.textContent = text;
-    b.setAttribute('aria-pressed', value === selected);
+    b.setAttribute('aria-pressed', pressed(value));
     b.onclick = () => {
-      set(value);
-      history.replaceState(null, '', `?ver=${view}${ideas ? '' : '&ideas=0'}`);
+      click(value);
+      history.replaceState(null, '', `?ver=${view}${off.size ? `&sin=${[...off]}` : ''}`);
       render();
     };
     box.append(b);

@@ -9,45 +9,78 @@
 </head>
 <body class="pc">
 <script>
-// ?estilo=a|b|c  ?estado=jugando|final  ?ideas=0
-const final = query.get('estado') === 'final';
-const landed = THROWS.slice(0, final ? 16 : 9);
+// ?estilo=a|b|c  ?estado=jugando|final  ?sin=…  ?nombres=…
+// Solo en el estilo B: ?estado=modo|single|single-final|pausa|fuera|cambiar
+// Para probar el espacio: ?aviso=1 (llega un aviso en cualquier estado) y ?gente=8 (celulares conectados).
+const state = query.get('estado') || 'jugando';
+const [a, b, c] = players;
+const single = state.startsWith('single');
+const idle = state === 'modo';      // todavía no se eligió el modo
+const over = state === 'final' || state === 'single-final';
+const paused = state === 'pausa';   // se fue el segundo jugador
+const missed = state === 'fuera';   // el amarillo cayó fuera de zona
+const landed = idle || missed ? [] : single ? SINGLE.slice(0, over ? 8 : 5) : THROWS.slice(0, over ? 16 : 9);
 const top3 = ranking(landed);
-const score = final ? [2, 0] : [1, 0];
-const [a, b] = players;
-const winner = `${players[top3[0].p].name} ganó la partida a ${fmt(top3[0].dist)}. ¡${a.name} ganó el juego 2 a 0!`;
+const score = over ? [2, 0] : [1, 0];
+// Los textos son los que arma hoy public/host.html.
+const text = {
+  modo: `Elegí el modo de juego acá o en ${a.name}.`,
+  final: `${a.name} ganó la partida a ${over && fmt(top3[0].dist)}. ¡${a.name} ganó el juego 2 a 0!`,
+  'single-final': `Fin de la partida. Ganó ${a.name} a ${over && fmt(top3[0].dist)}.`,
+  pausa: `${b.name} se desconectó. Esperando que vuelva…`,
+  fuera: `El amarillo cayó fuera de zona. Turno de ${a.name}: tira de nuevo el tejo amarillo`,
+}[state] || `Turno de ${a.name}: tira su tejo`;
+const turnColor = idle || paused ? null : missed ? YELLOW : a.color;
 
 const sala = `<header class="sala"><h1>Tejo · Sala <b>KTRZ</b></h1><small>Servidor: conectado</small></header>`;
-const modos = `<nav class="modos"><span>Single player</span><span class="on">Por turnos</span></nav>`;
-const estado = final
-  ? `<section class="final"><h3>${winner}</h3><button>Nuevo juego</button></section>`
-  : `<section class="turno" style="--player:${a.color}">${dot(a.color)}<span>Turno de ${a.name}: tira su tejo</span></section>`;
-const marcador = `<h2 class="partida">Marcador · Partida 2 de 3</h2>`;
+const modos = `<nav class="modos"><span${single ? ' class="on"' : ''}>Single player</span><span${single ? '' : ' class="on"'}>Por turnos</span></nav>`;
+const estado = over
+  ? `<section class="final"><h3>${text}</h3><button>${single ? 'Nueva partida' : 'Nuevo juego'}</button></section>`
+  : `<section class="turno" style="--player:${turnColor}">${turnColor ? dot(turnColor) : ''}<span>${text}</span></section>${paused ? '<button class="terminar">Terminar partida</button>' : ''}`;
+const marcador = `<h2 class="partida">${idle ? 'Elegí el modo' : single ? 'Single player' : 'Marcador · Partida 2 de 3'}</h2>`;
 const jugador = (i) => {
   const p = players[i], n = left(landed, i);
-  return `<article class="jugador j${i + 1}${!final && i === 0 ? ' activo' : ''}${final && i === 0 ? ' gano' : ''}" style="--player:${p.color}">
-    <h3>${dot(p.color)} <span>${p.name}</span> ${idea()}</h3><strong>${score[i]}</strong>
-    <div class="quedan">${discs(p.color, n)}<small>${n === 0 ? 'Sin tejos' : `Le quedan ${n}`}</small></div></article>`;
+  const gone = paused && i === 1;
+  const cls = gone ? ' ausente' : over && i === 0 ? ' gano' : !over && !paused && i === 0 ? ' activo' : '';
+  // En single player no hay marcador: el número grande es cuántos tejos faltan y, al final, el mejor tiro.
+  const big = !single ? score[i] : over ? fmt(top3[0].dist) : n;
+  const label = gone ? 'Se desconectó' : single ? (over ? 'Mejor tiro' : 'Tejos por tirar') : n === 0 ? 'Sin tejos' : `Le quedan ${n}`;
+  return `<article class="jugador j${i + 1}${cls}" style="--player:${p.color}">
+    <h3>${dot(p.color)} <span>${p.name}</span> ${idea('nombre')}</h3><strong>${big}</strong>
+    <div class="quedan">${discs(p.color, n)}<small>${label}</small></div></article>`;
 };
 const tabla = `<section class="ranking"><h2>Más cerca del disco amarillo</h2><ol>${top3.map((t, i) =>
-  `<li><b>${i + 1}</b>${dot(players[t.p].color)}<span class="name">${players[t.p].name}</span><strong>${fmt(t.dist)}</strong></li>`).join('')}</ol></section>`;
-const unirse = `<section class="unirse"><img class="qr" src="qr.svg" alt="Código QR"><div><h2>Escaneá para jugar</h2><a>tejo.example/guest?room=KTRZ</a><p>Conectados: ${dot(a.color)} ${a.name} ${dot(b.color)} ${b.name}</p></div></section>`;
-// Los avisos van siempre sobre el pasto, de a uno: nunca tapan el panel.
-const aviso = final ? '' : `<div class="aviso">Sorteo: el amarillo lo tira ${a.name}</div>`;
+  `<li><b>${i + 1}</b>${dot(players[t.p].color)}<span class="name">${players[t.p].name}</span><strong>${fmt(t.dist)}</strong></li>`).join('') || '<li class="vacio">Todavía no hay tejos en la pista.</li>'}</ol></section>`;
+// Hasta 4 nombres; el resto se cuenta, para que la columna no crezca con los que miran.
+const online = query.get('gente') ? Array.from({ length: Number(query.get('gente')) }, (_, i) => players[i % 3]) : paused ? [a] : [a, b];
+const conectados = `<p class="conectados">Conectados: ${online.slice(0, 4).map((p) => `<span>${dot(p.color)} <i>${p.name}</i></span>`).join('')}${online.length > 4 ? `<span>y ${online.length - 4} más</span>` : ''}</p>`;
+const unirse = `<section class="unirse"><img class="qr" src="qr.svg" alt="Código QR"><div><h2>Escaneá para jugar</h2><a>tejo.example/guest?room=KTRZ</a>${conectados}</div></section>`;
+// Los avisos van de a uno y nunca tapan el panel.
+const notice = query.get('aviso') ? `Se conectó ${c.name}` : state === 'jugando' ? `Sorteo: el amarillo lo tira ${a.name}` : '';
+const aviso = notice ? `<div class="aviso">${notice}</div>` : '';
 const debug = `<a class="debug">▸ Debug del último tiro</a>`;
 const campo = `<div class="campo"><canvas width="400" height="1000"></canvas>${style === 'b' ? '' : aviso}</div>`;
+// Como hoy: con un juego empezado, cambiar de modo pide confirmación.
+const confirmar = state !== 'cambiar' ? '' : `<div class="velo"><section class="dialogo"><h3>¿Cambiar a Single player?</h3><p>Se borran los tejos y el puntaje del juego en curso.</p><div><button class="seguir">Seguir jugando</button><button class="terminar">Cambiar de modo</button></div></section></div>`;
 
 document.body.innerHTML = {
   // Pizarrón: cancha a la izquierda y todo en una sola columna.
   a: `${campo}<main class="panel">${sala}${modos}${estado}<div class="tanteador">${marcador}${jugador(0)}${jugador(1)}</div>${tabla}${unirse}${debug}</main>`,
   // Cara a cara: cancha al medio y un jugador a cada lado.
-  b: `<aside class="lado izq">${sala}${jugador(0)}${unirse}</aside>${campo}<aside class="lado der">${modos}${jugador(1)}${tabla}${debug}</aside><div class="franja">${marcador}${estado}${aviso}</div>`,
+  b: (idle
+    ? `<aside class="lado izq">${sala}${unirse.replace('unirse', 'unirse sola')}</aside>${campo}<aside class="lado der"><nav class="elegir-modo"><button>Single player</button><button>Por turnos</button></nav></aside>`
+    : `<aside class="lado izq">${sala}${jugador(0)}${unirse}</aside>${campo}<aside class="lado der">${modos}${single ? '' : jugador(1)}${tabla}${debug}</aside>`)
+    + `<div class="franja">${marcador}${estado}${aviso}</div>${confirmar}`,
   // Verano: tarjetas claras sobre el pasto.
   c: `${campo}<main class="panel">${sala}${modos}${estado}${marcador}${jugador(0)}${jugador(1)}${tabla}${unirse}${debug}</main>`,
 }[style];
 
 document.body.style.setProperty('--grass', `url(${grassTile(240).toDataURL()})`);
-paintCourt(document.querySelector('canvas'), landed, final ? null : a.color);
+paintCourt(document.querySelector('canvas'), landed, {
+  next: over || paused || idle ? null : missed ? YELLOW : a.color,
+  yellow: !idle && !missed,
+  missed: missed && { x: 130, y: 760 }, // más cerca que ZONE_Y (653): no vale
+});
 </script>
 </body>
 </html>

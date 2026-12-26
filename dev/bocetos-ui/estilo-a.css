@@ -60,3 +60,4 @@ html:has(.pc) { font-size: min(1.25vw, 2.222vh); }
 .tablero { padding: 8px 14px; border: 2px solid #f4f1e677; border-radius: 8px; }
 .grande h1 { font-size: 27px; line-height: 1.25; }
 .grande h2 { font: 400 44px 'Alfa Slab One', serif; color: var(--chalk); }
+.jugador h3 > span:not(.dot) { flex: none; }
