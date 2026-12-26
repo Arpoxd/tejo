@@ -189,7 +189,9 @@ let sensors = 'unknown';  // unknown | on | off
 let hold = null;          // medición en curso: { t0, peak, yaw, lastT, alpha0, alpha, motion, orientation }
 let pickShownAt = 0;      // cuándo aparecieron los botones de modo
 let renamedAt = -Infinity; // cuándo se cerró "Cambiar nombre"
-const TAP_GUARD_MS = 600; // recién aparecidos, los botones no responden: puede ser el segundo toque del que estaba ahí
+let movedOnAt = -Infinity; // cuándo tocó un botón que puede dejar el de tirar bajo el dedo: entrar, cerrar "Cambiar nombre" o elegir el modo
+let startTimer = null;    // apretó el botón de tirar antes de TAP_GUARD_MS: la medición empieza al cumplirse, si lo sigue apretando
+const TAP_GUARD_MS = 600; // recién aparecidos, los botones no responden: puede ser el segundo toque del que estaba ahí. El de tirar responde si lo sigue apretando
 const TEJOS = 8;          // por jugador en cada partida, igual que en host.html
 const MAX_SAMPLES = 3000; // unos 50 s a 60 Hz
 
@@ -344,15 +346,30 @@ function showMeasure() {
 
 let fallbackTimer;
 $('throw').addEventListener('pointerdown', (e) => {
-  if (!connected || !turn.canThrow || e.timeStamp - renamedAt < TAP_GUARD_MS) return;
+  if (!connected || !turn.canThrow) return;
   $('throw').setPointerCapture(e.pointerId);
+  // Si es el segundo toque de un doble toque, suelta antes y no tira. Si lo mantiene, quiere tirar.
+  const wait = TAP_GUARD_MS - (performance.now() - movedOnAt);
+  clearTimeout(startTimer);
+  if (wait > 0) startTimer = setTimeout(startHold, wait);
+  else startHold();
+});
+
+function startHold() {
+  startTimer = null;
   $('throw').classList.add('holding');
   $('result').textContent = '';
   hold = { t0: performance.now(), peak: 0, yaw: 0, lastT: null, alpha0: null, alpha: null, motion: [], orientation: [] };
   if (sensors !== 'on') fallbackTimer = setInterval(showMeasure, 50);
-});
+}
 
 function release(cancel) {
+  if (startTimer) {
+    clearTimeout(startTimer);
+    startTimer = null;
+    if (!cancel) $('result').textContent = 'Muy rápido, probá de nuevo.';
+    return;
+  }
   if (!hold) return;
   clearInterval(fallbackTimer);
   $('throw').classList.remove('holding');
@@ -388,6 +405,7 @@ $('throw').addEventListener('contextmenu', (e) => e.preventDefault());
 
 for (const b of document.querySelectorAll('#pick button')) b.onclick = (e) => {
   if (e.timeStamp - pickShownAt < TAP_GUARD_MS) return;
+  movedOnAt = performance.now();
   net.send({ type: 'msg', data: { type: 'mode', mode: b.value } });
 };
 // El host sabe si es "Terminar partida" o "Elegir otro modo": los dos vuelven a la selección.
@@ -411,7 +429,7 @@ function showName(show) {
   naming = show;
   if (show) release(true); // si justo estaba tirando, el tiro no sale
   else $('nameInput').blur(); // cierra el teclado
-  pickShownAt = performance.now();
+  pickShownAt = movedOnAt = performance.now();
   if (!show && net) renamedAt = pickShownAt; // sin net es la primera vez que entra
   renderTurn();
 }
@@ -427,17 +445,22 @@ $('name').onsubmit = (e) => {
   e.preventDefault();
   const name = $('nameInput').value.trim();
   localStorage.setItem('guest-name', name);
+  localStorage.setItem('guest-name-asked', myName().asked + 1); // después del nombre: es lo que miran las otras pestañas
   showName(false);
-  if (net) net.send({ type: 'name', name }); // sin conexión no sale: va en el próximo join
+  if (net) net.send({ type: 'name', ...myName() }); // sin conexión no sale: va en el próximo join
   else enter();
 };
-// Lo cambió en otra pestaña de este celular. La que está conectada le avisa a la PC; en la otra, send() no manda nada.
+// Su nombre y cuántas veces lo guardó: así la PC distingue pedir de nuevo el mismo nombre de solo reconectarse.
+function myName() {
+  return { name: localStorage.getItem('guest-name'), asked: Number(localStorage.getItem('guest-name-asked')) };
+}
+// Lo guardó en otra pestaña de este celular. La que está conectada le avisa a la PC; en la otra, send() no manda nada.
 addEventListener('storage', (e) => {
-  if (e.key === 'guest-name' && e.newValue != null) net?.send({ type: 'name', name: e.newValue });
+  if (e.key === 'guest-name-asked' && e.newValue != null) net?.send({ type: 'name', ...myName() });
 });
 
 function enter() {
-  const join = () => ({ type: 'join', room, id, name: localStorage.getItem('guest-name') });
+  const join = () => ({ type: 'join', room, id, ...myName() });
   let retryJoin;
   let delay = 1000;
   net = connect({
