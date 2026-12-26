@@ -8,6 +8,19 @@ const LIMITE_AMARILLO = PISTA.y1 - (PISTA.y1 - PISTA.y0) / 3; // termina el prim
 const SALIDA = { x: 200, y: 920 };
 const ALCANCE = 900; // distancia con fuerza 1
 
+// En cada celular: anota hasta qué marca de la PC le llegó. Ver alDia().
+function anotarMarcas() {
+  window.WebSocket = class extends WebSocket {
+    constructor(...args) {
+      super(...args);
+      this.addEventListener('message', (e) => {
+        const { data } = JSON.parse(e.data);
+        if (data?.type === 'marca') window.marca = data.numero;
+      });
+    }
+  };
+}
+
 class Celular {
   constructor(juego, context, nombre) {
     Object.assign(this, { juego, context, nombre });
@@ -71,7 +84,7 @@ class Celular {
 
 class Juego {
   constructor(pc, browser) {
-    Object.assign(this, { pc, browser, celulares: [] });
+    Object.assign(this, { pc, browser, celulares: [], marcas: 0 });
     this.turno = pc.locator('#turn .text');
     this.resultado = pc.locator('#winner');
     this.puntos = pc.locator('#points strong');
@@ -87,6 +100,7 @@ class Juego {
     for (let i = 0; i < cantidad; i++) {
       const context = await this.browser.newContext({ viewport: { width: 390, height: 844 } });
       await context.route('**/log', (route) => route.fulfill({ status: 204 })); // sin registros de calibración
+      await context.addInitScript(anotarMarcas);
       const celular = new Celular(this, context, `Celular ${this.celulares.length + 1}`);
       this.celulares.push(celular);
       await celular.entrar();
@@ -107,14 +121,25 @@ class Juego {
     return this.pc.locator('#tejos li').filter({ hasText: celular.nombre }).locator('.dot:not(.used)');
   }
 
+  // La PC les avisa a los celulares un instante después de cambiar, y hasta entonces muestran el turno
+  // anterior. Esto espera a que les llegue: la PC manda una marca detrás de sus avisos, y llegan en orden.
+  async alDia() {
+    const numero = ++this.marcas;
+    await this.pc.evaluate((n) => net.send({ type: 'msg', data: { type: 'marca', numero: n } }), numero);
+    const abiertos = this.celulares.filter((c) => !c.page.isClosed());
+    await Promise.all(abiertos.map((c) => c.page.waitForFunction((n) => window.marca >= n, numero)));
+  }
+
   async esperarCaida(celular) {
     await expect(this.turno).toContainText(`${celular.nombre} tiró`);
     await this.pc.clock.fastForward(1000); // adelanta el vuelo del tejo
     await expect(this.turno).not.toContainText('tiró');
+    await this.alDia();
   }
 
   // El celular al que le toca. Falla si le toca a más de uno.
   async leToca() {
+    await this.alDia();
     let habilitados;
     await expect.poll(async () => {
       const listos = await Promise.all(this.celulares.map((c) => !c.page.isClosed() && c.botonTirar.isEnabled()));
@@ -143,8 +168,9 @@ class Juego {
   }
 
   // Por turnos: juega una partida entera, con el amarillo ya tirado, para que la gane `ganador`.
-  // El ganador deja un solo tejo cerca, el tercero, y los otros siete lejos. El rival deja siete bastante cerca
-  // y el último más lejos que todos: gana la partida solo quien tiene el más cercano.
+  // El ganador deja un solo tejo cerca, el tercero: a 50 del amarillo, pasado y al costado. Los otros siete
+  // quedan lejos. El rival deja siete a poco más de 60, uno justo al costado y el resto justo antes, y el último
+  // más lejos que todos. Así gana la partida solo quien tiene el más cercano, midiendo en línea recta.
   // Devuelve quién tiró cada tejo.
   async jugarPartida(ganador) {
     const orden = [];
@@ -154,8 +180,11 @@ class Juego {
       const n = (tirados.get(c) || 0) + 1;
       tirados.set(c, n);
       orden.push(c.nombre);
-      const distancia = c === ganador ? (n === 3 ? 10 : 200 + n) : (n === 8 ? 300 : 40 + n);
-      await c.tirar({ x: AMARILLO.x, y: AMARILLO.y + distancia });
+      // [a la derecha, hacia el jugador] del amarillo; con signo menos, al revés.
+      const [dx, dy] = c === ganador
+        ? (n === 3 ? [-30, -40] : [30, 200 + n])
+        : (n === 1 ? [60, 0] : [0, n === 8 ? 300 : 60 + n]);
+      await c.tirar({ x: AMARILLO.x + dx, y: AMARILLO.y + dy });
     }
     return orden;
   }

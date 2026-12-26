@@ -119,6 +119,24 @@ test.describe('Single player', () => {
     }
   });
 
+  test('En single player, "Nueva partida" arranca otra y tira el primer celular conectado', async ({ juego }) => {
+    const [primero, segundo] = await juego.conectar(2);
+    // Con el primero afuera juega el segundo, y el primero vuelve en medio de esa partida.
+    await primero.salir();
+    await juego.tocarModo('Single player');
+    await segundo.tirar({ x: 200, y: 300 });
+    await primero.entrar();
+    await segundo.salir();
+    await segundo.entrar();
+    expect(await juego.leToca()).toBe(segundo);
+    for (let i = 0; i < 7; i++) await segundo.tirar({ x: 200, y: 300 });
+    await expect(juego.siguiente).toHaveText('Nueva partida');
+    await juego.siguiente.click();
+    await expect(juego.masCercanos).toHaveCount(0);
+    await expect(juego.disponibles(primero)).toHaveCount(8);
+    expect(await juego.leToca()).toBe(primero);
+  });
+
   test('En single player la partida es de 8 tejos', async ({ juego }) => {
     const [primero] = await juego.conectar();
     await juego.tocarModo('Single player');
@@ -361,6 +379,13 @@ test.describe('Desconexión', () => {
     await primero.salir();
     await expect(juego.turno).toContainText('Celular 1 se desconectó. Esperando que vuelva');
     await segundo.tirarSinPermiso();
+    // Uno que se conecta recién ahora tampoco se queda con sus tejos.
+    const [tercero] = await juego.conectar();
+    await expect(tercero.turno).toContainText('Celular 1 se desconectó');
+    await tercero.tirarSinPermiso();
+    await primero.entrar();
+    expect(await juego.leToca()).toBe(primero);
+    await expect(juego.disponibles(primero)).toHaveCount(7);
   });
 
   test('En single player, si el que se fue vuelve, el juego sigue donde estaba', async ({ juego }) => {
