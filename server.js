@@ -13,7 +13,8 @@
 //   guest -> {type:'msg', data}              el host lo recibe como {type:'msg', from:id, data}
 //   host  -> {type:'msg', to?, data}         a un guest (to) o a todos; el guest lo recibe como {type:'msg', data}
 //   srv   -> {type:'host-left'}              el host se fue
-//   srv   -> {type:'error', error}           mensaje no válido, sala que no existe o servidor sin lugar para otra sala
+//   srv   -> {type:'waiting'}                la sala todavía no existe; volver a enviar join más tarde
+//   srv   -> {type:'error', error}           mensaje no válido o servidor sin lugar para otra sala
 
 const http = require('node:http');
 const fs = require('node:fs');
@@ -158,8 +159,9 @@ wss.on('connection', (ws) => {
 
     if (msg.type === 'join' && !ws.role) {
       const code = String(msg.room || '').toUpperCase();
+      if (!/^[A-Z]{4}$/.test(code)) return out(ws, { type: 'error', error: 'Código de sala no válido' });
       const room = rooms.get(code);
-      if (!room || !room.host) return out(ws, { type: 'error', error: 'La sala no existe o el host no está conectado' });
+      if (!room) return out(ws, { type: 'waiting' });
       const id = String(msg.id || '').slice(0, 40) || Math.random().toString(36).slice(2, 10);
       const name = String(msg.name || '').trim().slice(0, 20);
       // Si el mismo jugador se reconecta, reemplaza su conexión anterior.
@@ -167,6 +169,8 @@ wss.on('connection', (ws) => {
       if (prev) { out(prev, { type: 'replaced' }); prev.close(); }
       room.guests.set(id, ws);
       Object.assign(ws, { role: 'guest', room: code, id, name });
+      // En una sala reservada el host avisará a todos al volver, sin otro join.
+      if (!room.host) return out(ws, { type: 'host-left' });
       out(ws, { type: 'joined', room: code, id });
       out(room.host, { type: 'guest-join', id, name });
       return;
