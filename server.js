@@ -10,6 +10,8 @@
 //   srv   -> {type:'replaced'}               el mismo guest (id) entró desde otra pestaña; esta se cierra
 //   srv   -> {type:'guest-join', id, name}   aviso al host
 //   srv   -> {type:'guest-leave', id}        aviso al host
+//   guest -> {type:'name', name}             cambia su nombre sin salir de la sala
+//   srv   -> {type:'guest-name', id, name}   aviso al host
 //   guest -> {type:'msg', data}              el host lo recibe como {type:'msg', from:id, data}
 //   host  -> {type:'msg', to?, data}         a un guest (to) o a todos; el guest lo recibe como {type:'msg', data}
 //   srv   -> {type:'host-left'}              el host se fue
@@ -111,6 +113,8 @@ function newCode() {
   return code;
 }
 
+const cleanName = (name) => String(name || '').trim().slice(0, 20);
+
 // Los mensajes del juego no llegan a 1 KB.
 const MAX_MESSAGE = 64 * 1024;
 const MAX_BUFFERED = 1024 * 1024; // lo que se le guarda a quien no lee; al pasarlo se corta su conexión
@@ -163,7 +167,7 @@ wss.on('connection', (ws) => {
       const room = rooms.get(code);
       if (!room) return out(ws, { type: 'waiting' });
       const id = String(msg.id || '').slice(0, 40) || Math.random().toString(36).slice(2, 10);
-      const name = String(msg.name || '').trim().slice(0, 20);
+      const name = cleanName(msg.name);
       // Si el mismo jugador se reconecta, reemplaza su conexión anterior.
       const prev = room.guests.get(id);
       if (prev) { out(prev, { type: 'replaced' }); prev.close(); }
@@ -174,6 +178,12 @@ wss.on('connection', (ws) => {
       out(ws, { type: 'joined', room: code, id });
       out(room.host, { type: 'guest-join', id, name });
       return;
+    }
+
+    if (msg.type === 'name') {
+      if (ws.role !== 'guest') return; // todavía no entró: el nombre va en su próximo join
+      ws.name = cleanName(msg.name); // queda guardado para cuando la PC vuelva
+      return out(rooms.get(ws.room)?.host, { type: 'guest-name', id: ws.id, name: ws.name });
     }
 
     if (msg.type === 'msg' && ws.role) {

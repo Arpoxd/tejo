@@ -4,110 +4,141 @@
 <meta charset="utf-8">
 <meta name="viewport" content="width=device-width, initial-scale=1">
 <title>Tejo · Pantalla</title>
+<link rel="stylesheet" href="estilo.css">
 <style>
-  * { box-sizing: border-box; }
-  html, body { margin: 0; height: 100%; background: #1b1f24; color: #eef1f4; font: 16px/1.4 system-ui, sans-serif; }
-  body { display: flex; }
-  #left { flex: 1; display: flex; align-items: center; justify-content: center; padding: 16px; min-width: 0; }
-  canvas { height: 100%; max-width: 100%; aspect-ratio: 2 / 5; }
-  #right { flex: 1; display: flex; flex-direction: column; gap: 18px; padding: 28px; overflow-y: auto; }
-  h1 { margin: 0; font-size: 26px; }
-  h2 { margin: 0 0 8px; font-size: 13px; text-transform: uppercase; letter-spacing: 1px; color: #9aa4ae; }
-  #room { font-family: ui-monospace, monospace; color: #ffd166; }
-  #status { font-size: 14px; color: #9aa4ae; }
-  #status.bad { color: #ff6b6b; }
-  #rejected { padding: 14px 18px; background: #b91c1c; color: #fff; border-radius: 12px; font-size: 20px; font-weight: 600; }
-  .join { display: flex; gap: 16px; align-items: center; }
-  #qr { width: 180px; height: 180px; background: #fff; border-radius: 10px; padding: 6px; flex: none; }
-  #link { font-size: 12px; word-break: break-all; color: #9aa4ae; }
-  #modes { display: flex; gap: 8px; margin: 0; padding: 0; border: 0; }
-  #modes label { padding: 8px 14px; border-radius: 8px; background: #262c33; font-weight: 600; cursor: pointer; }
-  #modes label:has(:checked) { background: #eef1f4; color: #1b1f24; }
-  #modes label:has(:focus-visible) { outline: 2px solid #4cc9f0; outline-offset: 2px; }
+  /* Todo se mide en rem, y el rem sale del tamaño de la ventana: la pantalla entera crece o se achica junta. */
+  html { font-size: min(1.25vw, 2.222vh); }
+  body { display: grid; grid-template: "left court right" minmax(0, 1fr) "strip strip strip" 6rem / minmax(0, 1fr) 19rem minmax(0, 1fr); overflow: hidden; background: linear-gradient(#0003, #0003), var(--grass, #4a7c2f); line-height: 1.4; }
+  h1, h2, #turn, #winner, #label { text-transform: uppercase; letter-spacing: .02em; }
+  h2 { font-size: 1rem; color: var(--mute); letter-spacing: .12em; }
+  button:focus-visible, summary:focus-visible, a:focus-visible, #modes label:has(:focus-visible) { outline: .2rem solid #4cc9f0; outline-offset: .15rem; }
+
+  #court { grid-area: court; padding: .4rem 0; min-height: 0; }
+  canvas { display: block; width: 100%; height: 100%; object-fit: contain; } /* contain: en pantallas 4:3 la pista se achica, no se deforma */
+  .side { display: flex; flex-direction: column; justify-content: space-between; gap: .7rem; padding: 1rem; min-width: 0; min-height: 0; }
+  #left { grid-area: left; }
+  #right { grid-area: right; position: relative; }
+  .card { min-width: 0; background: var(--ink); border-radius: .4rem; box-shadow: 0 .4rem 1.2rem #0007; }
+
+  #title { padding: .6rem 1rem; border-left: .4rem solid var(--lime); }
+  h1 { font-size: 2rem; font-weight: 800; line-height: 1.05; }
+  #status { color: var(--mute); font-size: 1rem; }
+  #status.bad { color: #ff8a8a; }
+
+  .player { display: flex; flex-direction: column; align-items: center; gap: .1rem; padding: .7rem 1rem .9rem; border-top: .5rem solid var(--player); }
+  .player h2 { display: flex; align-items: center; justify-content: center; gap: .5rem; max-width: 100%; color: #fff; font-size: 2.4rem; font-weight: 800; letter-spacing: .02em; }
+  .player h2 .dot { width: .7em; height: .7em; }
+  .player .score { font-size: 7.5rem; font-weight: 800; line-height: .95; }
+  .player .note { margin-top: .25rem; font-size: 1.1rem; color: var(--mute); text-transform: uppercase; }
+  .player.active { outline: .22rem solid var(--lime); }
+  .player.won .score { color: var(--lime); }
+  .player.away { border-top-style: dashed; }
+  .player.away :is(h2, .score, .discs) { opacity: .35; }
+  .player.away .note { color: #ffb020; }
+
+  #join { display: flex; align-items: center; gap: .9rem; padding: .8rem; }
+  #join > div { min-width: 0; }
+  #join h2 { color: #fff; font-size: 1.3rem; }
+  #qr { width: 8.5rem; height: 8.5rem; flex: none; background: #fff; border-radius: .4rem; }
+  #link { display: block; color: var(--mute); font-size: 1.05rem; line-height: 1.2; overflow-wrap: anywhere; }
+  #guests { display: flex; flex-wrap: wrap; align-items: center; gap: .1rem .6rem; margin-top: .25rem; font-size: 1rem; }
+  #guests li { display: flex; align-items: center; gap: .25rem; min-width: 0; max-width: 9.5rem; }
+  .empty { color: var(--mute); }
+  #rejected { padding: 1.5rem; background: var(--red); font-size: 1.8rem; line-height: 1.2; }
+
+  #modes { display: grid; grid-template-columns: 1fr 1fr; gap: .35rem; margin: 0; padding: .35rem; border: 0; text-align: center; text-transform: uppercase; font-size: 1.15rem; }
+  #modes label { padding: .35rem; border-radius: .25rem; color: var(--mute); cursor: pointer; }
+  #modes label:hover { color: #fff; }
+  #modes label:has(:checked) { background: #fff; color: var(--ink); }
   #modes input { position: absolute; opacity: 0; pointer-events: none; }
-  #turn { display: flex; align-items: center; gap: 14px; padding: 14px 18px; background: #262c33; border-radius: 12px; font-size: 22px; font-weight: 700; }
-  #turn .dot { width: 30px; height: 30px; }
-  #points { display: flex; align-items: center; gap: 10px; font-size: 20px; font-weight: 600; }
-  #points strong { font-size: 40px; line-height: 1; margin: 0 8px; font-variant-numeric: tabular-nums; }
-  #end { align-self: flex-start; background: #b91c1c; color: #fff; }
-  dialog { max-width: 420px; padding: 24px; border: 0; border-radius: 12px; background: #eef1f4; color: #1b1f24; }
-  dialog::backdrop { background: #000a; }
-  dialog p { margin: 8px 0 20px; }
-  dialog form { display: flex; gap: 10px; }
-  dialog [value=change] { background: #b91c1c; color: #fff; }
-  #tejos li { display: flex; align-items: center; gap: 6px; }
-  #tejos .name { width: 7em; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
-  #tejos .dot { width: 22px; height: 22px; }
-  #tejos .used { background: #3a424b; }
-  ol, ul { list-style: none; margin: 0; padding: 0; display: flex; flex-direction: column; gap: 6px; }
-  #ranking li { display: flex; align-items: center; gap: 12px; padding: 10px 14px; background: #262c33; border-radius: 10px; font-size: 18px; }
-  #ranking .pos { font-weight: 800; color: #ffd166; width: 1.4em; }
+
+  #near { padding: .7rem 1rem; }
+  #ranking li { display: flex; align-items: center; gap: .6em; border-top: 1px solid var(--line); font-size: 1.6rem; line-height: 1.5; }
+  #ranking .empty { font-size: 1.15rem; }
+  #ranking .pos { width: .8em; }
   #ranking .name { flex: 1; }
-  #ranking .dist { font-variant-numeric: tabular-nums; font-weight: 700; }
-  .dot { width: 16px; height: 16px; border-radius: 50%; flex: none; border: 2px solid #0006; }
-  #guests { flex-direction: row; flex-wrap: wrap; }
-  #guests li { display: flex; align-items: center; gap: 6px; padding: 4px 10px; background: #262c33; border-radius: 999px; font-size: 14px; }
-  .empty { color: #6b7480; background: none !important; padding: 0 !important; font-size: 15px; }
-  #over { background: #ffd166; color: #2a2000; border-radius: 12px; padding: 16px; display: flex; flex-direction: column; gap: 10px; }
-  [hidden] { display: none !important; }
-  #over strong { font-size: 22px; }
-  button { padding: 10px 16px; border: 0; border-radius: 8px; background: #2a2000; color: #ffd166; font: inherit; font-weight: 700; cursor: pointer; }
-  #toasts { position: fixed; bottom: 20px; right: 20px; display: flex; flex-direction: column; gap: 8px; }
-  .toast { background: #22c55e; color: #0b2a16; font-weight: 600; padding: 12px 18px; border-radius: 10px; box-shadow: 0 6px 20px #0008; animation: in .2s; }
-  .toast.leave { background: #f59e0b; color: #2a1a00; }
-  details { font-size: 14px; color: #9aa4ae; }
-  summary { cursor: pointer; font-size: 13px; text-transform: uppercase; letter-spacing: 1px; }
-  #debug-data { margin: 8px 0 0; padding: 10px 12px; background: #262c33; border-radius: 8px; color: #eef1f4; font: 13px/1.5 ui-monospace, monospace; white-space: pre-wrap; }
-  @keyframes in { from { transform: translateY(-10px); opacity: 0; } }
+  #ranking .dist { font-weight: 800; font-variant-numeric: tabular-nums; }
+  #ranking li:first-child :is(.pos, .dist) { color: var(--lime); }
+
+  /* Todavía no juega nadie: el QR ocupa la columna y, si falta el modo, los botones van en grande. */
+  body.lobby #join { flex: 1; flex-direction: column; justify-content: center; text-align: center; }
+  body.lobby #rejected { flex: 1; display: flex; align-items: center; }
+  body.lobby #qr { width: 17rem; height: 17rem; }
+  body.lobby #guests { justify-content: center; }
+  body.lobby #guests li { max-width: 8.2rem; }
+  body.lobby #near { display: none; }
+  body.choosing #modes { flex: 1; grid-template-columns: 1fr; align-content: center; gap: 1.2rem; padding: 0; background: none; box-shadow: none; font-size: 3rem; font-weight: 800; }
+  body.choosing #modes label { padding: 1.4rem 1rem; border-radius: .4rem; background: var(--lime); color: var(--ink); box-shadow: 0 .4rem 1.2rem #0007; }
+  body.choosing #modes label:hover { background: #d8ff4d; }
+
+  #debug { align-self: flex-end; font-size: .95rem; }
+  summary { cursor: pointer; text-shadow: 0 1px 3px #000; }
+  #debug-data { position: absolute; z-index: 1; right: 1rem; bottom: 2.8rem; margin: 0; padding: .7rem 1rem; background: #000d; border-radius: .4rem; font: .95rem/1.5 ui-monospace, monospace; white-space: pre-wrap; }
+
+  /* La franja tiene alto fijo: si creciera con el texto, la pista cambiaría de tamaño en medio del juego. */
+  #strip { grid-area: strip; display: flex; align-items: center; gap: 1.5rem; padding-right: 1.5rem; background: var(--ink); border-top: .25rem solid var(--lime); }
+  #label { align-self: stretch; flex: none; display: flex; align-items: center; padding: 0 1.5rem; background: var(--lime); color: var(--ink); font-size: 1.3rem; letter-spacing: .12em; }
+  #turn, #over { flex: 1; min-width: 0; display: flex; align-items: center; gap: 1rem; font-size: var(--text, 2.5rem); font-weight: 800; line-height: 1.05; overflow-wrap: anywhere; }
+  #turn { justify-content: center; text-align: center; }
+  #turn .text, #winner { min-width: 0; }
+  #over { justify-content: space-between; }
+  #strip button { flex: none; padding: .7rem 1.4rem; border-radius: .3rem; background: var(--lime); color: var(--ink); font-size: 1.5rem; }
+  #strip #end, dialog [value=change] { background: var(--red); color: #fff; }
+  #notice { flex: none; max-width: 15rem; padding: .3rem .9rem; border-left: .3rem solid var(--lime); background: var(--panel); font-size: 1.15rem; line-height: 1.15; overflow-wrap: anywhere; animation: in .2s; }
+  #notice.leave { border-color: #ffb020; }
+  @keyframes in { from { transform: translateY(.6rem); opacity: 0; } }
+
+  dialog { width: 30rem; padding: 1.5rem 1.8rem; border: 0; border-top: .4rem solid var(--lime); border-radius: .4rem; background: var(--ink); color: #fff; }
+  dialog::backdrop { background: #000b; }
+  #confirm-title { font-size: 2.2rem; line-height: 1.1; }
+  dialog p { margin: .5rem 0 1.3rem; font-size: 1.3rem; color: var(--mute); }
+  dialog form { display: flex; gap: .8rem; }
+  dialog button { flex: 1; padding: .7rem; border-radius: .3rem; background: var(--lime); color: var(--ink); font-size: 1.3rem; }
 </style>
 </head>
 <body>
-<div id="left"><canvas id="canvas" width="400" height="1000"></canvas></div>
-<div id="right">
-  <div>
+<div id="left" class="side">
+  <div id="title" class="card">
     <h1>Tejo · Sala <span id="room">····</span></h1>
     <div id="status">conectando</div>
   </div>
-  <fieldset id="modes" aria-label="Modo de juego">
-    <label><input type="radio" name="mode" value="single" autocomplete="off">Single player</label>
-    <label><input type="radio" name="mode" value="turns" autocomplete="off">Por turnos</label>
-  </fieldset>
-  <div id="turn" role="status"><span class="dot"></span><span class="text"></span></div>
-  <button id="end" hidden>Terminar partida</button>
-  <div id="rejected" role="alert" hidden></div>
-  <div class="join" id="join">
+  <article class="player card" hidden></article>
+  <div id="rejected" class="card" role="alert" hidden></div>
+  <div id="join" class="card">
     <img id="qr" alt="Código QR para unirse a la sala">
     <div>
       <h2>Escaneá para jugar</h2>
       <a id="link" target="_blank"></a>
+      <ul id="guests" aria-label="Celulares conectados"></ul>
     </div>
   </div>
-  <div id="score" hidden>
-    <h2>Marcador · <span id="round"></span></h2>
-    <div id="points"></div>
-  </div>
-  <div>
-    <h2>Tejos disponibles</h2>
-    <ul id="tejos"></ul>
-  </div>
-  <div id="over" hidden>
-    <strong id="winner"></strong>
-    <button id="restart">Nueva partida</button>
-  </div>
-  <div>
+</div>
+<div id="court"><canvas id="canvas" width="400" height="1000"></canvas></div>
+<div id="right" class="side">
+  <fieldset id="modes" class="card" aria-label="Modo de juego">
+    <label><input type="radio" name="mode" value="single" autocomplete="off">Single player</label>
+    <label><input type="radio" name="mode" value="turns" autocomplete="off">Por turnos</label>
+  </fieldset>
+  <article class="player card" hidden></article>
+  <div id="near" class="card">
     <h2>Más cerca del disco amarillo</h2>
     <ol id="ranking"></ol>
-  </div>
-  <div>
-    <h2>Celulares conectados</h2>
-    <ul id="guests"></ul>
   </div>
   <details id="debug">
     <summary>Debug del último tiro</summary>
     <pre id="debug-data">Sin tiros todavía.</pre>
   </details>
 </div>
-<div id="toasts"></div>
+<div id="strip">
+  <div id="label"></div>
+  <div id="turn" role="status"><span class="dot"></span><span class="text"></span></div>
+  <div id="over" hidden>
+    <span id="winner"></span>
+    <button id="restart">Nueva partida</button>
+  </div>
+  <button id="end" hidden>Terminar partida</button>
+  <div id="notice" role="status" hidden></div>
+</div>
 <dialog id="confirm" aria-labelledby="confirm-title">
   <strong id="confirm-title"></strong>
   <p>Se borran los tejos y el puntaje del juego en curso.</p>
@@ -136,7 +167,7 @@ const TEJO_R = 14, TARGET_R = 20, FLIGHT_MS = 900; // el aro blanco es parte del
 const ctx = $('canvas').getContext('2d');
 let room = sessionStorage.getItem('host-room'); // se recupera la sala si se recarga la página
 let key = sessionStorage.getItem('host-key');   // clave de esa sala: sin ella el servidor no la devuelve
-const players = []; // { id, name, color, online }, por orden de llegada. Quien se va queda, para recuperar su lugar si vuelve.
+const players = []; // { id, typed (el nombre que escribió), name (cómo se muestra), color, online }, por orden de llegada. Quien se va queda, para recuperar su lugar si vuelve.
 let mode = null;    // 'single' o 'turns'; null mientras no se elige
 let solo;           // en single player, el que tira: no cambia hasta la partida siguiente
 let match;          // juego por turnos: { duel: [jugador, jugador], score: [0, 0], thrower: índice de quien tira el amarillo }
@@ -172,20 +203,28 @@ const net = connect({
     } else if (msg.type === 'guest-join') {
       let p = players.find((q) => q.id === msg.id);
       if (!p) {
-        p = { id: msg.id, name: msg.name || `Celular ${players.length + 1}`, color: newColor() };
+        p = { id: msg.id, color: newColor() };
         players.push(p);
       }
+      setName(p, msg.name); // también si volvió con otro
       p.online = true;
       net.send({ type: 'msg', to: p.id, data: { type: 'welcome', name: p.name, color: p.color } });
-      toast(`Se conectó ${p.name}`);
+      notify(`Se conectó ${p.name}`);
       if (mode === 'turns' && !match) startMatch();
       if (mode === 'single' && !solo) solo = p;
+      update();
+    } else if (msg.type === 'guest-name') {
+      const p = players.find((q) => q.id === msg.id);
+      const before = p.name;
+      setName(p, msg.name);
+      net.send({ type: 'msg', to: p.id, data: { type: 'welcome', name: p.name, color: p.color } });
+      if (p.name !== before) notify(`${before} ahora se llama ${p.name}`);
       update();
     } else if (msg.type === 'guest-leave') {
       const p = players.find((q) => q.id === msg.id);
       if (!p) return;
       p.online = false;
-      toast(`Se desconectó ${p.name}`, 'leave');
+      notify(`Se desconectó ${p.name}`, 'leave');
       update();
     } else if (msg.type === 'msg' && msg.data?.type === 'throw') {
       const power = Math.min(1, Math.max(0, Number(msg.data.power) || 0));
@@ -195,13 +234,34 @@ const net = connect({
       // "Terminar partida" o "Elegir otro modo": vale solo si ese celular tiene el botón a la vista.
       const p = players.find((q) => q.id === msg.from);
       const { canEnd, canBack } = p ? turnInfo(p) : {};
-      if (canEnd) toast(`${p.name} terminó el juego`, 'leave');
+      if (canEnd) notify(`${p.name} terminó el juego`, 'leave');
       if (canEnd || canBack) setMode(null);
     } else if (msg.type === 'msg' && msg.data?.type === 'mode') {
       if (!mode && msg.from === firstOnline()?.id && ['single', 'turns'].includes(msg.data.mode)) setMode(msg.data.mode);
     }
   },
 });
+
+// Le pone el nombre que escribió, también a los tejos que ya tiró. Si escribió el mismo de antes, no cambia nada.
+function setName(p, typed) {
+  if (p.typed === typed) return;
+  p.typed = typed;
+  p.name = freeName(p, typed);
+  for (const t of [...landed, flying]) if (t?.id === p.id) t.name = p.name;
+}
+
+// El nombre que escribió, o "Celular N". Si ya lo usa otro jugador, le agrega un número: "Sofi 2".
+function freeName(p, typed) {
+  const taken = (name) => players.some((q) => q !== p && q.name.toLowerCase() === name.toLowerCase()); // en pantalla van en mayúsculas
+  if (!typed) {
+    let n = players.indexOf(p) + 1;
+    while (taken(`Celular ${n}`)) n++;
+    return `Celular ${n}`;
+  }
+  let name = typed;
+  for (let n = 2; taken(name); n++) name = `${typed.slice(0, 19 - String(n).length).trim()} ${n}`; // sigue entrando en 20 letras
+  return name;
+}
 
 function newColor() {
   // Pasados los 8 colores fijos, tonos entre el verde y el rosa: nunca amarillo.
@@ -212,7 +272,7 @@ function newColor() {
 function startMatch() {
   const duel = players.filter((p) => p.online).slice(0, 2);
   match = duel.length === 2 ? { duel, score: [0, 0], thrower: Math.random() < 0.5 ? 0 : 1 } : null;
-  if (match) toast(`Sorteo: el amarillo lo tira ${duel[match.thrower].name}`);
+  if (match) notify(`Sorteo: el amarillo lo tira ${duel[match.thrower].name}`);
 }
 
 // Deja la pista lista para una partida.
@@ -251,7 +311,9 @@ function matchOver() {
   return a + b === ROUNDS || (STOP_WHEN_DECIDED && Math.max(a, b) > ROUNDS / 2);
 }
 
-const gameOver = () => (mode === 'single' ? roundOver() : !!match && matchOver());
+// Quién ganó el juego por turnos, si ya terminó.
+const champion = () => (match && matchOver() ? match.duel[match.score[0] > match.score[1] ? 0 : 1] : null);
+const gameOver = () => (mode === 'single' ? roundOver() : !!champion());
 // Si falta uno de los que juegan, el juego espera a que vuelva.
 const paused = () => !flying && !gameOver() && contenders().some((p) => !p.online);
 // Hay un juego en curso que se perdería al cambiar de modo.
@@ -275,7 +337,10 @@ function turnInfo(viewer) {
   }
   // El que elige el modo puede volver a la selección al terminar el juego o mientras falta otro jugador.
   const canBack = !!viewer && viewer === firstOnline() && (gameOver() || !contenders().length);
-  if (roundOver()) return { text: result(), canBack };
+  if (roundOver()) {
+    const winner = champion();
+    return { text: result(), disc: (winner || ranking()[0])?.color, canBack, won: !!viewer && viewer === winner };
+  }
   const p = current();
   if (!p) return { text: mode === 'turns' ? (firstOnline() ? 'Falta otro jugador: tiene que escanear el QR de la pantalla.' : 'Esperando jugadores: hacen falta 2.') : 'Esperando que se conecte un jugador.', canBack };
   const mine = p === viewer;
@@ -296,9 +361,14 @@ function result() {
   const [a, b] = match.score;
   const score = `${Math.max(a, b)} a ${Math.min(a, b)}`;
   const round = `${best.name} ganó la partida a ${fmt(best.dist)}.`;
-  if (matchOver()) return `${round} ¡${match.duel[a > b ? 0 : 1].name} ganó el juego ${score}!`;
+  if (champion()) return `${round} ¡${champion().name} ganó el juego ${score}!`;
   return `${round} ${a === b ? `Van ${score}.` : `${match.duel[a > b ? 0 : 1].name} va ganando ${score}.`}`;
 }
+
+// Los que juegan, con sus partidas ganadas (solo por turnos) y los tejos que les quedan (solo durante la partida).
+const scoreboard = () => contenders().map((p, i) => ({
+  name: p.name, color: p.color, score: match?.score[i], left: roundOver() ? undefined : TEJOS - thrownBy(p),
+}));
 
 // Redibuja el panel y le avisa a cada celular después de cualquier cambio.
 function update() {
@@ -311,12 +381,16 @@ function update() {
   $('over').hidden = !over;
   $('end').hidden = !paused();
   $('winner').textContent = text;
-  $('restart').textContent = mode === 'single' ? 'Nueva partida' : match && matchOver() ? 'Nuevo juego' : 'Siguiente partida';
-  renderScore();
-  renderTejos();
+  document.body.classList.toggle('lobby', !contenders().length);
+  document.body.classList.toggle('choosing', !mode);
+  $('restart').textContent = mode === 'single' ? 'Nueva partida' : champion() ? 'Nuevo juego' : 'Siguiente partida';
+  renderLabel();
+  renderPlayers();
   renderRanking();
   renderGuests();
-  for (const p of players) if (p.online) net.send({ type: 'msg', to: p.id, data: { type: 'turn', ...turnInfo(p) } });
+  fitStrip();
+  const board = scoreboard();
+  for (const p of players) if (p.online) net.send({ type: 'msg', to: p.id, data: { type: 'turn', ...turnInfo(p), players: board } });
 }
 
 // power: 0 a 1 (qué tan lejos llega). angle: radianes respecto de la línea recta, + a la derecha.
@@ -540,7 +614,7 @@ function newCanvas(w, h) {
   return [c, c.getContext('2d')];
 }
 
-// Baldosa de pasto que se repite sin costuras: va de fondo en toda la mitad izquierda.
+// Baldosa de pasto que se repite sin costuras: va de fondo en toda la pantalla.
 function grassTile(size) {
   const [tile, g] = newCanvas(size, size);
   const rnd = seeded(7);
@@ -624,7 +698,7 @@ function drawCourt() {
 }
 
 const court = drawCourt();
-$('left').style.background = `url(${grassTile(240).toDataURL()})`;
+document.body.style.setProperty('--grass', `url(${grassTile(240).toDataURL()})`);
 
 function draw(now) {
   ctx.clearRect(0, 0, 400, 1000);
@@ -748,33 +822,41 @@ function label(x, y, n) {
 
 // ---- Panel ----
 
-function renderScore() {
-  $('score').hidden = !match;
-  if (!match) return;
-  const [a, b] = match.score;
-  $('round').textContent = `Partida ${a + b + (roundOver() && ranking().length ? 0 : 1)} de ${ROUNDS}`;
-  $('points').innerHTML = '<span class="dot"></span><span class="name"></span><strong></strong><span class="name"></span><span class="dot"></span>';
-  const dots = $('points').querySelectorAll('.dot'), names = $('points').querySelectorAll('.name');
-  match.duel.forEach((p, i) => { dots[i].style.background = p.color; names[i].textContent = p.name; });
-  $('points').querySelector('strong').textContent = `${a} – ${b}`;
+function renderLabel() {
+  if (match) {
+    const [a, b] = match.score;
+    $('label').textContent = `Marcador · Partida ${a + b + (roundOver() && ranking().length ? 0 : 1)} de ${ROUNDS}`;
+  } else $('label').textContent = { single: 'Single player', turns: 'Por turnos' }[mode] || 'Elegí el modo';
 }
 
-function renderTejos() {
-  const rows = contenders().length ? contenders() : [{ name: 'Jugador', color: '#9aa4ae' }];
-  $('tejos').innerHTML = '';
-  for (const p of rows) {
-    const li = document.createElement('li');
-    li.innerHTML = '<span class="name"></span>';
-    li.firstChild.textContent = p.name;
-    const n = TEJOS - thrownBy(p);
-    for (let i = 0; i < TEJOS; i++) {
+// Una tarjeta por jugador, a cada lado de la pista. En single player no hay marcador: el número grande
+// son los tejos que faltan y, al terminar, el mejor tiro.
+function renderPlayers() {
+  const playing = contenders(), over = roundOver();
+  document.querySelectorAll('.player').forEach((card, i) => {
+    const p = playing[i];
+    card.hidden = !p;
+    if (!p) return;
+    const left = TEJOS - thrownBy(p);
+    const best = ranking()[0];
+    const single = mode === 'single';
+    const active = !paused() && !over && p.id === (flying ? flying.id : current().id);
+    card.className = `player card${active ? ' active' : ''}${!p.online ? ' away' : ''}${single ? (over && best ? ' won' : '') : p === champion() ? ' won' : ''}`;
+    card.style.setProperty('--player', p.color);
+    card.innerHTML = '<h2><span class="dot"></span><span class="name"></span></h2><div class="score"></div><div class="discs"></div><div class="note"></div>';
+    card.querySelector('.dot').style.background = p.color;
+    card.querySelector('.name').textContent = p.name;
+    card.querySelector('.score').textContent = !single ? match.score[i] : !over ? left : best ? fmt(best.dist) : '–';
+    for (let n = 0; n < TEJOS; n++) {
       const s = document.createElement('span');
-      s.className = i < n ? 'dot' : 'dot used';
-      if (i < n) s.style.background = p.color;
-      li.append(s);
+      s.className = n < left ? 'dot' : 'dot used';
+      if (n < left) s.style.background = p.color;
+      card.querySelector('.discs').append(s);
     }
-    $('tejos').append(li);
-  }
+    card.querySelector('.note').textContent = !p.online ? 'Se desconectó'
+      : single ? (!over ? 'Tejos por tirar' : best ? 'Mejor tiro' : 'Ningún tejo en la pista')
+      : left ? `Le quedan ${left}` : 'Sin tejos';
+  });
 }
 
 function renderRanking() {
@@ -794,11 +876,18 @@ function renderRanking() {
 function renderGuests() {
   const online = players.filter((p) => p.online);
   $('guests').innerHTML = online.length ? '' : '<li class="empty">Ninguno todavía.</li>';
-  for (const g of online) {
+  // Durante el juego hay poco lugar: se ven los primeros y se cuenta el resto.
+  const shown = contenders().length ? 4 : 12;
+  for (const g of online.slice(0, shown)) {
     const li = document.createElement('li');
-    li.innerHTML = '<span class="dot"></span><span></span>';
+    li.innerHTML = '<span class="dot"></span><span class="name"></span>';
     li.firstChild.style.background = g.color;
     li.lastChild.textContent = g.name;
+    $('guests').append(li);
+  }
+  if (online.length > shown) {
+    const li = document.createElement('li');
+    li.textContent = `y ${online.length - shown} más`;
     $('guests').append(li);
   }
 }
@@ -818,16 +907,30 @@ function showDebug(id, power, angle, d = {}) {
   ].join('\n');
 }
 
-function toast(text, kind = '') {
-  const el = document.createElement('div');
-  el.className = `toast ${kind}`;
-  el.textContent = text;
-  $('toasts').append(el);
-  setTimeout(() => el.remove(), 4000);
+// Un solo aviso a la vez, en la franja: el nuevo reemplaza al anterior.
+let noticeTimer;
+function notify(text, kind = '') {
+  clearTimeout(noticeTimer);
+  $('notice').textContent = text;
+  $('notice').className = kind;
+  $('notice').hidden = false;
+  fitStrip();
+  noticeTimer = setTimeout(() => { $('notice').hidden = true; fitStrip(); }, 4000);
 }
 
+// La letra más grande con la que el texto de la franja entra entero.
+function fitStrip() {
+  const box = $('over').hidden ? $('turn') : $('over');
+  for (const size of [2.5, 1.9, 1.4, 1.2]) {
+    $('strip').style.setProperty('--text', `${size}rem`);
+    if (box.offsetHeight <= $('strip').clientHeight) break;
+  }
+}
+addEventListener('resize', fitStrip);
+document.fonts.ready.then(fitStrip); // con la letra definitiva cambia el ancho
+
 $('restart').onclick = () => {
-  if (mode === 'turns' && matchOver()) startMatch();
+  if (champion()) startMatch();
   newRound();
 };
 $('end').onclick = () => { if (paused()) setMode(null); };

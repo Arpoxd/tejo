@@ -4,67 +4,155 @@
 <meta charset="utf-8">
 <meta name="viewport" content="width=device-width, initial-scale=1, maximum-scale=1, user-scalable=no">
 <title>Tejo · Control</title>
+<link rel="stylesheet" href="estilo.css">
 <style>
-  * { box-sizing: border-box; }
-  html, body { margin: 0; height: 100%; background: #1b1f24; color: #eef1f4; font: 18px/1.4 system-ui, sans-serif; }
-  body { display: flex; flex-direction: column; user-select: none; -webkit-user-select: none; -webkit-touch-callout: none; }
-  #status { padding: 14px; text-align: center; font-weight: 600; background: #374151; }
-  #status.ok { background: #22c55e; color: #0b2a16; }
-  #status.bad { background: #b91c1c; }
-  #turn { display: flex; align-items: center; justify-content: center; gap: 12px; padding: 14px 16px; font-size: 20px; font-weight: 700; background: #262c33; }
-  #turn.mine { background: #eef1f4; color: #1b1f24; }
-  .dot { width: 26px; height: 26px; border-radius: 50%; flex: none; border: 2px solid #0006; }
-  #status .dot { display: inline-block; width: 16px; height: 16px; margin-right: 8px; vertical-align: -2px; }
-  [hidden] { display: none !important; }
-  #away { position: fixed; inset: 0; z-index: 1; display: flex; flex-direction: column; align-items: center; justify-content: center; gap: 28px; padding: 28px; background: #1b1f24f2; text-align: center; font-size: 22px; font-weight: 700; }
-  #end { padding: 16px 28px; border-radius: 12px; background: #b91c1c; color: #fff; font-weight: 700; }
-  #pick { display: flex; flex-direction: column; gap: 16px; width: min(78vw, 300px); }
-  #pick button { padding: 22px; border-radius: 12px; background: #22c55e; color: #0b2a16; font-size: 22px; font-weight: 800; }
-  #back { padding: 14px 22px; border-radius: 12px; background: #eef1f4; color: #1b1f24; font-weight: 700; }
-  main.back > :is(.meter, #help) { display: none; }
-  main.picking > :not(#pick, #enable) { display: none; }
-  #sensors { padding: 10px 16px; text-align: center; font-size: 15px; background: #262c33; }
-  #sensors.warn { background: #78350f; }
-  main { flex: 1; display: flex; flex-direction: column; align-items: center; justify-content: center; gap: 16px; padding: 20px; }
-  button { font: inherit; border: 0; }
-  #enable { padding: 12px 20px; border-radius: 10px; background: #ffd166; color: #2a2000; font-weight: 700; }
-  #throw { width: min(78vw, 300px); aspect-ratio: 1; border-radius: 50%; background: #22c55e; color: #0b2a16; font-size: 24px; font-weight: 800; box-shadow: 0 10px 0 #15803d; touch-action: none; }
-  #throw.holding { background: #ffd166; color: #2a2000; box-shadow: 0 4px 0 #b7892b; transform: translateY(6px); }
-  #throw:disabled { background: #4b5563; color: #9ca3af; box-shadow: 0 10px 0 #374151; }
-  .meter { width: min(78vw, 300px); }
-  .bar { height: 18px; border-radius: 9px; background: #262c33; overflow: hidden; }
-  .bar div { height: 100%; width: 0; background: linear-gradient(90deg, #22c55e, #ffd166 70%, #ef4444); }
-  .label { display: flex; justify-content: space-between; font-size: 14px; color: #9aa4ae; margin-bottom: 4px; }
-  #result { min-height: 1.4em; font-weight: 700; text-align: center; }
-  #help { font-size: 14px; color: #9aa4ae; text-align: center; max-width: 320px; }
+  /* data-view, en el body, dice qué pantalla se ve: name | offline | picking | throwing | waiting. */
+  body { display: flex; flex-direction: column; overflow: hidden; background: var(--ink); font-size: 20px; line-height: 1.25; user-select: none; -webkit-user-select: none; -webkit-touch-callout: none; }
+  h1, h2, #turn, #won, #result, .label { text-transform: uppercase; letter-spacing: .02em; }
+  main { flex: 1; min-height: 0; overflow-y: auto; display: flex; flex-direction: column; }
+  #controls { flex: 1; min-height: 0; display: flex; flex-direction: column; align-items: center; justify-content: safe center; gap: 14px; padding: 14px 20px; }
+  #controls > * { flex: none; }
+  body:is([data-view=name], [data-view=offline]) :is(main, #sensors) { display: none; }
+  body:not([data-view=name]) #name { display: none; }
+  body:not([data-view=throwing]) :is(#throw, .meter, #help) { display: none; }
+
+  /* Conectado, el estado es una barra. Si no, ocupa toda la pantalla: no hay otra cosa para ver. */
+  #status { padding: 10px; background: #000; color: var(--mute); font-size: 17px; text-align: center; overflow-wrap: anywhere; }
+  #status .dot { display: inline-block; margin-right: 6px; vertical-align: -.12em; }
+  #status.ok { display: flex; align-items: center; justify-content: space-between; gap: 12px; padding: 0 0 0 14px; text-align: left; }
+  #status .text { min-width: 0; }
+  #status:not(.ok) #rename { display: none; }
+  #rename { flex: none; min-height: 44px; padding: 0 14px; background: none; color: #fff; font-size: 16px; text-decoration: underline; text-underline-offset: 3px; }
+  [data-view=name] #status { display: none; }
+  [data-view=offline] #status { flex: 1; display: flex; flex-direction: column; align-items: center; justify-content: center; gap: 24px; padding: 28px; background: none; color: #fff; font-size: 30px; font-weight: 800; text-transform: uppercase; line-height: 1.1; }
+  [data-view=offline] #status::before, [data-view=waiting] #turn:not(.disc)::before { content: ''; width: 96px; height: 96px; flex: none; border: 5px dashed var(--mute); border-radius: 50%; }
+  [data-view=offline] #status.bad { border-top: 8px solid var(--red); }
+  [data-view=offline] #status.bad::before { border-color: #ff6b76; }
+
+  #name { flex: 1; min-height: 0; overflow-y: auto; display: flex; flex-direction: column; align-items: center; justify-content: safe center; gap: 16px; padding: 20px; text-align: center; }
+  #name > * { flex: none; width: 100%; max-width: 300px; }
+  #name h1 { font-size: 72px; font-weight: 800; line-height: 1; }
+  #name label { font-size: 24px; text-transform: uppercase; letter-spacing: .12em; }
+  #name input { padding: 8px; background: var(--panel); border-bottom: 4px solid var(--lime); border-radius: 0; font-size: 34px; text-align: center; user-select: text; -webkit-user-select: text; } /* sin esto, iOS no deja escribir */
+  #name input::placeholder { color: var(--mute); opacity: .7; }
+  #name input:focus { outline: 2px solid var(--lime); }
+  #name p { color: var(--mute); font-size: 17px; }
+
+  .big, #pick button { padding: 20px; border-radius: 6px; background: var(--lime); color: var(--ink); font-size: 28px; }
+  #pick { display: flex; flex-direction: column; gap: 18px; width: 100%; max-width: 300px; }
+  #back, #cancelName { padding: 12px 26px; border: 2px solid #fff; border-radius: 6px; background: none; font-size: 20px; }
+  #end { padding: 16px 28px; border-radius: 6px; background: var(--red); font-size: 24px; }
+  #enable { padding: 12px 20px; border-radius: 6px; background: #ffd166; color: #2a2000; font-size: 20px; }
+
+  /* Para tirar o elegir, el turno es una franja arriba. Para esperar, un tejo grande y el texto en el centro. */
+  #turn { display: flex; align-items: center; justify-content: center; gap: 12px; padding: 12px 16px; background: var(--panel); font-size: 28px; font-weight: 800; line-height: 1.1; text-align: center; overflow-wrap: anywhere; }
+  #turn > * { min-width: 0; }
+  [data-view=throwing] #turn { background: var(--lime); color: var(--ink); font-size: 32px; }
+  [data-view=throwing] #turn .dot { border-color: #0005; }
+  [data-view=waiting] #turn { flex-direction: column; gap: 18px; margin-top: auto; padding: 14px 20px 0; background: none; font-size: 32px; }
+  [data-view=waiting] #turn .dot { width: 96px; height: 96px; border: 5px solid #0006; box-shadow: inset 0 0 0 8px #ffffff55, 0 0 0 1px #fff3; }
+  [data-view=waiting] #controls { flex: none; margin-bottom: auto; }
+  #won { font-size: 64px; line-height: 1; color: var(--lime); }
+
+  /* Si falta alto, se achica el botón, hasta 130 px (110 en los más bajos). */
+  #controls > #throw { flex: 0 1 230px; min-height: 130px; aspect-ratio: 1; }
+  #throw { padding: 0; border: 10px solid var(--lime); border-radius: 50%; background: radial-gradient(circle at 35% 30%, #2b3a5c, #111b30); font-size: 34px; line-height: 1.05; box-shadow: 0 0 34px #c6f43266; touch-action: none; }
+  #throw.holding { background: var(--lime); color: var(--ink); transform: scale(.96); box-shadow: 0 0 50px #c6f432aa; }
+  .meter { width: 100%; max-width: 300px; }
+  .label { display: flex; justify-content: space-between; color: var(--mute); font-size: 16px; }
+  .bar { height: 14px; margin-top: 3px; background: var(--panel); overflow: hidden; }
+  .bar div { height: 100%; width: 0; background: linear-gradient(90deg, var(--lime), #ffd166 70%, #ef4444); }
+  #result { color: var(--lime); font-size: 24px; font-weight: 800; line-height: 1.1; text-align: center; }
+  [data-view=throwing] #result { min-height: 1.1em; } /* lugar fijo: el botón no se corre cuando aparece el aviso */
+  body:not([data-view=throwing]) #result:empty { display: none; }
+  #help { max-width: 320px; color: var(--mute); font-size: 16px; line-height: 1.2; text-align: center; }
+  body:has(#sensors.warn) #help { display: none; } /* sin sensores no hay que mover el celular: lo explica #sensors */
+
+  #board { width: 100%; max-width: 320px; padding: 6px 14px; background: var(--panel); border-radius: 6px; }
+  #board li { display: grid; grid-template-columns: auto minmax(0, 1fr) auto; align-items: center; gap: 2px 8px; padding: 4px 0; }
+  #board .score { font-size: 34px; font-weight: 800; line-height: 1; }
+  #board .discs { grid-column: 2 / -1; font-size: 12px; }
+
+  #sensors { padding: 8px 16px; border-top: 1px solid var(--line); color: var(--mute); font-size: 15px; line-height: 1.2; text-align: center; }
+  #sensors.warn { background: #5c2c10; color: #fff; }
+
+  /* Celulares bajos: 360 × 640 y 320 × 568. */
+  @media (max-height: 700px) {
+    #controls { gap: 8px; padding-top: 8px; padding-bottom: 8px; }
+    #throw { border-width: 8px; font-size: 24px; }
+    #help { font-size: 14px; }
+    [data-view=throwing] #turn { padding: 8px 12px; font-size: 24px; }
+    /* El marcador, en un renglón por jugador. */
+    #board li { grid-template-columns: auto minmax(0, 1fr) auto auto; padding: 1px 0; }
+    #board .discs { grid-area: 1 / 3; gap: .2em; font-size: 10px; }
+    #board .score { grid-area: 1 / 4; min-width: .6em; text-align: right; }
+    [data-view=waiting] #turn { gap: 10px; font-size: 24px; }
+    [data-view=waiting] #turn .dot, [data-view=waiting] #turn:not(.disc)::before { width: 72px; height: 72px; }
+    #won { font-size: 52px; }
+  }
+  @media (max-height: 600px) {
+    #status { padding: 5px; font-size: 15px; }
+    #rename { min-height: 36px; font-size: 15px; }
+    [data-view=throwing] #turn { padding: 6px 12px; font-size: 21px; }
+    #controls > #throw { min-height: 110px; }
+    #controls { gap: 5px; }
+    .bar { height: 8px; }
+    #result { font-size: 20px; }
+    #board .score { font-size: 26px; }
+    #sensors { padding: 4px 10px; font-size: 13px; }
+    #name { gap: 10px; padding: 12px 20px; }
+    #name h1 { font-size: 48px; }
+  }
+  /* Celular acostado: el botón a la izquierda y lo demás a la derecha. */
+  @media (orientation: landscape) and (max-height: 500px) {
+    [data-view=throwing] #controls { display: grid; grid-template-columns: auto minmax(0, 340px); align-content: safe center; justify-content: center; align-items: center; gap: 4px 32px; }
+    [data-view=throwing] #controls > * { grid-column: 2; }
+    [data-view=throwing] #throw { grid-column: 1; grid-row: 1 / span 7; width: 170px; }
+    [data-view=throwing] #help { display: none; }
+    [data-view=waiting] #turn { flex-flow: row wrap; padding-top: 6px; }
+    #back { padding: 7px 20px; }
+    #end { padding: 9px 20px; }
+    [data-view=waiting] #turn .dot, [data-view=waiting] #turn:not(.disc)::before { width: 40px; height: 40px; border-width: 3px; box-shadow: none; }
+    #won { font-size: 40px; }
+    #pick { flex-direction: row; max-width: 560px; }
+    #pick button { flex: 1; }
+  }
 </style>
 </head>
-<body>
-<div id="status">Conectando…</div>
-<div id="turn" role="status" hidden><span class="dot"></span><span class="text"></span></div>
-<div id="sensors">Buscando sensores…</div>
+<body data-view="offline">
+<div id="status"><span class="text">Conectando…</span><button id="rename">Cambiar nombre</button></div>
+<form id="name">
+  <h1>Tejo</h1>
+  <label for="nameInput">¿Cómo te llamás?</label>
+  <input id="nameInput" placeholder="Tu nombre" maxlength="20" autocomplete="nickname" autocapitalize="words" spellcheck="false" enterkeyhint="go">
+  <button class="big" id="saveName">Entrar a jugar</button>
+  <button type="button" id="cancelName" hidden>Cancelar</button>
+  <p>Si no escribís nada, te llamás “Celular” y un número.</p>
+</form>
 <main>
-  <button id="enable" hidden>Habilitar sensores</button>
-  <div id="pick" hidden>
-    <button value="single">Single player</button>
-    <button value="turns">Por turnos</button>
+  <div id="turn" role="status"><span class="dot"></span><span id="won" hidden>¡Ganaste!</span><span class="text"></span></div>
+  <div id="controls">
+    <button id="enable" hidden>Habilitar sensores</button>
+    <div id="pick" hidden>
+      <button value="single">Single player</button>
+      <button value="turns">Por turnos</button>
+    </div>
+    <button id="throw" disabled>Mantené<br>y tirá</button>
+    <div class="meter">
+      <div class="label"><span>Fuerza</span><span id="powerText">–</span></div>
+      <div class="bar"><div id="powerBar"></div></div>
+    </div>
+    <div class="meter">
+      <div class="label"><span>Dirección</span><span id="angleText">–</span></div>
+    </div>
+    <div id="result" role="status"></div>
+    <ul id="board" aria-label="Marcador" hidden></ul>
+    <button id="end" hidden>Terminar partida</button>
+    <button id="back" hidden>Elegir otro modo</button>
+    <div id="help">Mantené el botón, hacé el movimiento de tirar el tejo y soltá al final. Girá el celular a la izquierda o a la derecha para apuntar.</div>
   </div>
-  <button id="back" hidden>Elegir otro modo</button>
-  <button id="throw" disabled>Mantené y tirá</button>
-  <div class="meter">
-    <div class="label"><span>Fuerza</span><span id="powerText">–</span></div>
-    <div class="bar"><div id="powerBar"></div></div>
-  </div>
-  <div class="meter">
-    <div class="label"><span>Dirección</span><span id="angleText">–</span></div>
-  </div>
-  <div id="result"></div>
-  <div id="help">Mantené el botón, hacé el movimiento de tirar el tejo y soltá al final. Girá el celular a la izquierda o a la derecha para apuntar.</div>
 </main>
-<div id="away" role="alertdialog" aria-labelledby="awayText" hidden>
-  <div id="awayText"></div>
-  <button id="end">Terminar partida</button>
-</div>
+<div id="sensors">Buscando sensores…</div>
 <script src="net.js"></script>
 <script>
 const $ = (id) => document.getElementById(id);
@@ -90,15 +178,17 @@ const MAX_AIM = 14;       // grados de tiro como máximo
 const FALLBACK_MS = 1500; // respaldo: tiempo apretado para fuerza 100%
 
 let connected = false;
-let turn = {};            // último aviso de turno del host: { text, disc, canThrow, flying, canEnd, canPick, canBack }
+let naming = false;       // está escribiendo su nombre: los avisos de la PC no cierran el formulario
+let turn = {};            // último aviso de turno del host: { text, disc, canThrow, flying, canEnd, canPick, canBack, won, players }
 let sensors = 'unknown';  // unknown | on | off
 let hold = null;          // medición en curso: { t0, peak, yaw, lastT, alpha0, alpha, motion, orientation }
 let pickShownAt = 0;      // cuándo aparecieron los botones de modo
 const PICK_GUARD_MS = 600; // recién aparecidos no responden: puede ser el segundo toque del botón que estaba ahí
+const TEJOS = 8;          // por jugador en cada partida, igual que en host.html
 const MAX_SAMPLES = 3000; // unos 50 s a 60 Hz
 
 function setStatus(text, kind = '') {
-  $('status').textContent = text;
+  $('status').querySelector('.text').textContent = text;
   $('status').className = kind;
   connected = kind === 'ok';
   renderTurn();
@@ -106,23 +196,46 @@ function setStatus(text, kind = '') {
 
 function renderTurn() {
   const canThrow = connected && !!turn.canThrow;
-  $('turn').hidden = !connected || !turn.text;
-  $('turn').className = canThrow ? 'mine' : '';
+  const canPick = connected && !!turn.canPick;
+  document.body.dataset.view = naming ? 'name' : !connected ? 'offline' : canThrow ? 'throwing' : canPick ? 'picking' : 'waiting';
+  $('turn').className = turn.disc ? 'disc' : '';
   $('turn').querySelector('.text').textContent = turn.text;
   $('turn').querySelector('.dot').hidden = !turn.disc;
   $('turn').querySelector('.dot').style.background = turn.disc;
+  $('won').hidden = !turn.won;
   $('throw').disabled = !canThrow;
-  $('throw').textContent = canThrow ? 'Mantené y tirá' : 'Esperá';
-  const canPick = connected && !!turn.canPick;
   if (canPick && $('pick').hidden) pickShownAt = performance.now();
   $('pick').hidden = !canPick;
-  document.querySelector('main').classList.toggle('picking', canPick);
-  const canBack = connected && !!turn.canBack;
-  $('back').hidden = !canBack;
-  document.querySelector('main').classList.toggle('back', canBack);
-  $('away').hidden = !connected || !turn.canEnd;
-  $('awayText').textContent = turn.text;
+  $('back').hidden = !turn.canBack;
+  $('end').hidden = !turn.canEnd;
+  renderBoard();
   if (!canThrow) release(true); // perdió el turno con el botón apretado
+}
+
+// Las partidas ganadas y los tejos que le quedan a cada uno. La PC manda solo lo que corresponde mostrar.
+function renderBoard() {
+  const rows = (turn.players || []).filter((p) => p.score != null || p.left != null);
+  $('board').hidden = !rows.length;
+  $('board').innerHTML = '';
+  for (const p of rows) {
+    const li = document.createElement('li');
+    li.innerHTML = '<span class="dot"></span><span class="name"></span><span class="score"></span>';
+    li.querySelector('.dot').style.background = p.color;
+    li.querySelector('.name').textContent = p.name;
+    li.querySelector('.score').textContent = p.score ?? '';
+    if (p.left != null) {
+      const discs = document.createElement('div');
+      discs.className = 'discs';
+      for (let i = 0; i < TEJOS; i++) {
+        const s = document.createElement('span');
+        s.className = i < p.left ? 'dot' : 'dot used';
+        if (i < p.left) s.style.background = p.color;
+        discs.append(s);
+      }
+      li.append(discs);
+    }
+    $('board').append(li);
+  }
 }
 
 function setSensors(state, text) {
@@ -279,12 +392,42 @@ $('end').onclick = $('back').onclick = () => net.send({ type: 'msg', data: { typ
 let net;
 if (!room) {
   setStatus('Falta la sala: escaneá el QR de la pantalla.', 'bad');
+} else if (localStorage.getItem('guest-name') != null) {
+  enter(); // ya eligió su nombre en este celular, aunque lo haya dejado vacío: entra directo en cualquier sala
 } else {
-  const join = { type: 'join', room, id };
+  showName(true);
+}
+
+function showName(show) {
+  naming = show;
+  if (show) release(true); // si justo estaba tirando, el tiro no sale
+  else $('nameInput').blur(); // cierra el teclado
+  pickShownAt = performance.now();
+  renderTurn();
+}
+
+$('rename').onclick = () => {
+  $('nameInput').value = localStorage.getItem('guest-name');
+  $('saveName').textContent = 'Guardar';
+  $('cancelName').hidden = false;
+  showName(true);
+};
+$('cancelName').onclick = () => showName(false);
+$('name').onsubmit = (e) => {
+  e.preventDefault();
+  const name = $('nameInput').value.trim();
+  localStorage.setItem('guest-name', name);
+  showName(false);
+  if (net) net.send({ type: 'name', name }); // sin conexión no sale: va en el próximo join
+  else enter();
+};
+
+function enter() {
+  const join = () => ({ type: 'join', room, id, name: localStorage.getItem('guest-name') });
   let retryJoin;
   let delay = 1000;
   net = connect({
-    hello: () => join,
+    hello: join,
     onStatus(s) {
       clearTimeout(retryJoin);
       if (s !== 'conectado') setStatus(s === 'conectando' ? 'Conectando…' : 'Sin conexión, reintentando…', 'bad');
@@ -294,7 +437,7 @@ if (!room) {
       // Solo si no existe la sala. Durante la reserva el servidor avisa al volver la PC.
       if (msg.type === 'waiting') {
         setStatus('Esperando a la pantalla… Si no vuelve, escaneá el QR de nuevo.');
-        retryJoin = setTimeout(() => net.send(join), delay);
+        retryJoin = setTimeout(() => net.send(join()), delay);
         delay = Math.min(delay * 2, 15000);
       } else if (msg.type === 'joined') delay = 1000;
       else if (msg.type === 'error') setStatus(msg.error, 'bad');
@@ -306,7 +449,7 @@ if (!room) {
         const dot = document.createElement('span');
         dot.className = 'dot';
         dot.style.background = msg.data.color;
-        $('status').prepend(dot);
+        $('status').querySelector('.text').prepend(dot);
       } else if (msg.type === 'msg' && msg.data?.type === 'turn') {
         turn = msg.data;
         if (!turn.flying) $('result').textContent = '';
