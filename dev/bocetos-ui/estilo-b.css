@@ -29,7 +29,7 @@ html:has(.pc) { font-size: min(1.25vw, 2.222vh); }
 .unirse .qr { width: 8.5rem; height: 8.5rem; }
 .unirse h2 { color: #fff; font-size: 1.3rem; }
 .unirse a { color: var(--mute); font-size: 1.05rem; }
-.unirse p { display: none; }
+.unirse p { font-size: 1rem; margin-top: .25rem; }
 .modos { display: grid; grid-template-columns: 1fr 1fr; padding: .35rem; gap: .35rem; text-transform: uppercase; font-size: 1.15rem; text-align: center; }
 .modos span { padding: .35rem; border-radius: .25rem; color: var(--mute); }
 .modos .on { background: #fff; color: var(--ink); }
