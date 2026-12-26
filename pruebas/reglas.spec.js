@@ -73,7 +73,11 @@ test.describe('Elegir el modo', () => {
       await (await juego.leToca()).tirar(AMARILLO);
       await expect(primero.elegirOtroModo).toBeHidden();
       await juego.jugarPartida(primero);
-      if (partida === 1) await juego.siguiente.click();
+      if (partida === 1) {
+        await expect(primero.turno).toContainText('ganó la partida');
+        await expect(primero.elegirOtroModo).toBeHidden(); // terminó la partida, no el juego
+        await juego.siguiente.click();
+      }
     }
     await expect(segundo.elegirOtroModo).toBeHidden();
     await primero.elegirOtroModo.click();
@@ -113,6 +117,17 @@ test.describe('Single player', () => {
       await primero.tirarConElBoton();
       await expect(juego.disponibles(primero)).toHaveCount(quedan);
     }
+  });
+
+  test('En single player la partida es de 8 tejos', async ({ juego }) => {
+    const [primero] = await juego.conectar();
+    await juego.tocarModo('Single player');
+    for (let quedan = 8; quedan > 0; quedan--) {
+      await expect(juego.disponibles(primero)).toHaveCount(quedan);
+      await primero.tirar({ x: 200, y: 300 });
+    }
+    await expect(juego.resultado).toContainText('Fin de la partida');
+    await juego.nadiePuedeTirar();
   });
 });
 
@@ -314,6 +329,28 @@ test.describe('Puntaje y mejor de 3', () => {
     expect(await marcador(juego, tiraAmarillo)).toEqual([2, 1]);
     await juego.nadiePuedeTirar();
   });
+
+  test('Los tejos que caen fuera de la pista no cuentan', async ({ juego }) => {
+    const { tiraAmarillo, otro } = await porTurnos(juego);
+    await tiraAmarillo.tirar({ x: PISTA.x1 - 5, y: 400 });
+    // Los de uno caen afuera, a 10 del amarillo; los del otro, adentro y mucho más lejos.
+    for (let i = 0; i < 8; i++) {
+      await otro.tirar({ x: PISTA.x1 + 5, y: 400 });
+      await tiraAmarillo.tirar({ x: 200, y: 400 });
+    }
+    expect(await marcador(juego, tiraAmarillo)).toEqual([1, 0]);
+  });
+
+  test('Por turnos, si ningún tejo queda en la pista, la partida se repite sin puntos', async ({ juego }) => {
+    const { tiraAmarillo } = await porTurnos(juego);
+    await tiraAmarillo.tirar(AMARILLO);
+    for (let i = 0; i < 16; i++) await (await juego.leToca()).tirar({ x: PISTA.x1 + 20, y: 400 });
+    await expect(juego.resultado).toContainText('la partida se repite');
+    await expect(juego.puntos).toHaveText('0 – 0');
+    await juego.siguiente.click();
+    expect(await juego.leToca()).toBe(tiraAmarillo);
+    await expect(tiraAmarillo.turno).toHaveText('Tu turno: tirá el tejo amarillo');
+  });
 });
 
 test.describe('Desconexión', () => {
@@ -374,6 +411,8 @@ test.describe('Desconexión', () => {
     await otro.tirar({ x: 200, y: 400 });
     await tiraAmarillo.tirar({ x: 200, y: 450 });
     await otro.tirar({ x: 200, y: 500 });
+    await expect.poll(() => juego.amarillo()).not.toBeNull();
+    const amarillo = await juego.amarillo();
     const cercanos = await juego.masCercanos.allTextContents();
     await tiraAmarillo.salir();
     await expect(otro.terminarPartida).toBeVisible();
@@ -384,6 +423,8 @@ test.describe('Desconexión', () => {
     await expect(juego.disponibles(otro)).toHaveCount(6);
     expect(await marcador(juego, tiraAmarillo)).toEqual([1, 0]);
     expect(await juego.masCercanos.allTextContents()).toEqual(cercanos);
+    await expect(tiraAmarillo.turno).toHaveText('Tu turno: tirá tu tejo');
+    expect(await juego.amarillo()).toEqual(amarillo);
   });
 
   test('Por turnos, el jugador que quedó puede tocar "Terminar partida"', async ({ juego }) => {
@@ -404,41 +445,18 @@ test.describe('Desconexión', () => {
     await tercero.terminarPartida.click();
     await juego.eligiendoModo();
   });
-});
 
-// Así funciona hoy, pero Leandro no lo definió como regla.
-test.describe('Sin confirmar por Leandro', () => {
-  test('Single player: la partida es de 8 tejos', async ({ juego }) => {
-    const [primero] = await juego.conectar();
-    await juego.tocarModo('Single player');
-    for (let quedan = 8; quedan > 0; quedan--) {
-      await expect(juego.disponibles(primero)).toHaveCount(quedan);
-      await primero.tirar({ x: 200, y: 300 });
-    }
-    await expect(juego.resultado).toContainText('Fin de la partida');
-    await juego.nadiePuedeTirar();
-  });
-
-  test('Los tejos que caen fuera de la pista no cuentan', async ({ juego }) => {
+  test('Por turnos, si se va un solo jugador, los que miran no pueden tocar "Terminar partida"', async ({ juego }) => {
     const { tiraAmarillo, otro } = await porTurnos(juego);
-    await tiraAmarillo.tirar({ x: PISTA.x1 - 5, y: 400 });
-    // Los de uno caen afuera, a 10 del amarillo; los del otro, adentro y mucho más lejos.
-    for (let i = 0; i < 8; i++) {
-      await otro.tirar({ x: PISTA.x1 + 5, y: 400 });
-      await tiraAmarillo.tirar({ x: 200, y: 400 });
-    }
-    expect(await marcador(juego, tiraAmarillo)).toEqual([1, 0]);
-  });
-
-  test('Por turnos, si ningún tejo queda en la pista, la partida se repite sin puntos', async ({ juego }) => {
-    const { tiraAmarillo } = await porTurnos(juego);
+    const [tercero] = await juego.conectar();
     await tiraAmarillo.tirar(AMARILLO);
-    for (let i = 0; i < 16; i++) await (await juego.leToca()).tirar({ x: PISTA.x1 + 20, y: 400 });
-    await expect(juego.resultado).toContainText('la partida se repite');
-    await expect(juego.puntos).toHaveText('0 – 0');
-    await juego.siguiente.click();
-    expect(await juego.leToca()).toBe(tiraAmarillo);
-    await expect(tiraAmarillo.turno).toHaveText('Tu turno: tirá el tejo amarillo');
+    await tiraAmarillo.salir();
+    await expect(otro.terminarPartida).toBeVisible();
+    await expect(tercero.turno).toContainText('se desconectó');
+    await expect(tercero.terminarPartida).toBeHidden();
+    await tercero.mandar({ type: 'end' });
+    await tercero.page.waitForTimeout(300);
+    await expect(juego.turno).toContainText(`${tiraAmarillo.nombre} se desconectó. Esperando que vuelva`);
   });
 
   test('La PC puede tocar "Terminar partida" cuando se va un jugador', async ({ juego }) => {
