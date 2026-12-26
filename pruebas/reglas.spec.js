@@ -10,6 +10,18 @@ async function porTurnos(juego, nombres = ['', '']) {
   return { tiraAmarillo, otro: dos.find((c) => c !== tiraAmarillo) };
 }
 
+// En el celular: el tiro de respaldo, que carga la fuerza con el tiempo apretado.
+function sinSensores() {
+  document.getElementById('enable').hidden = true;
+  setSensors('off', 'Sin sensores');
+}
+
+async function cambiarNombre({ page }, nombre) {
+  await page.getByRole('button', { name: 'Cambiar nombre' }).click();
+  await page.getByLabel('¿Cómo te llamás?').fill(nombre);
+  await page.getByRole('button', { name: 'Guardar' }).click();
+}
+
 // El marcador, desde el punto de vista de un jugador: [los suyos, los del otro].
 async function marcador(juego, celular) {
   const puntos = (await juego.puntos.allTextContents()).map(Number);
@@ -478,11 +490,135 @@ test.describe('Nombres', () => {
   test('El nombre queda guardado en el celular: vuelve con él aunque la PC ya no lo recuerde', async ({ juego }) => {
     const [celular] = await juego.conectarCon('Leandro');
     await celular.salir(); // cierra la página
+    await juego.pc.evaluate(() => sessionStorage.removeItem('host-players'));
     await juego.pc.reload(); // la PC vuelve a la misma sala, sin sus jugadores
     await expect(juego.pc.locator('#status')).toHaveText('Servidor: conectado');
     await expect(juego.conectados).toHaveCount(0);
     await celular.entrar(); // no lo vuelve a escribir
     await expect(juego.conectados).toHaveText(['Leandro']);
+  });
+
+  test('Dos nombres repetidos no se intercambian si se recarga un celular y después la PC', async ({ juego }) => {
+    const [primera, segunda] = await juego.conectarCon('Sofi', ['Sofi', 'Sofi 2']);
+    const colores = () => juego.conectados.locator('.dot').evaluateAll((dots) => dots.map((d) => getComputedStyle(d).backgroundColor));
+    const antes = await colores();
+    await primera.page.reload();
+    await expect(primera.page.locator('#status')).toContainText('Conectado como Sofi (');
+    await juego.pc.reload();
+    await expect(juego.conectados).toHaveText(['Sofi', 'Sofi 2']);
+    await expect(primera.page.locator('#status')).toContainText('Conectado como Sofi (');
+    await expect(segunda.page.locator('#status')).toContainText('Conectado como Sofi 2 (');
+    expect(await colores()).toEqual(antes);
+  });
+
+  test('Cuando un nombre queda libre, el que tenía el número puede pedirlo', async ({ juego }) => {
+    const [primera, segunda] = await juego.conectarCon('Sofi', ['Sofi', 'Sofi 2']);
+    await cambiarNombre(segunda, 'Sofi'); // todavía no está libre
+    await juego.alDia();
+    await expect(juego.conectados).toHaveText(['Sofi', 'Sofi 2']);
+    await cambiarNombre(primera, 'Ana');
+    await expect(juego.conectados).toHaveText(['Ana', 'Sofi 2']); // no cambia hasta que lo pida
+    await cambiarNombre(segunda, 'Sofi');
+    await expect(juego.conectados).toHaveText(['Ana', 'Sofi']);
+    await expect(segunda.page.locator('#status')).toContainText('Conectado como Sofi (');
+  });
+
+  test('Un nombre hecho solo de caracteres invisibles cuenta como vacío', async ({ juego }) => {
+    await juego.conectarCon(['\u200B\u3164', 'Celular 1'], ['\u200B \u2800', 'Celular 2'], '❤️', 'Zoë 👩‍🚀');
+    await expect(juego.conectados).toHaveText(['Celular 1', 'Celular 2', '❤️', 'Zoë 👩‍🚀']);
+  });
+
+  test('El número de un nombre repetido no parte un emoji', async ({ juego }) => {
+    const a = 'A'.repeat(17), b = 'B'.repeat(16);
+    await juego.conectarCon(`${a}😀`, [`${a}😀`, `${a} 2`], `${b}🇦🇷`, [`${b}🇦🇷`, `${b} 2`]);
+    await expect(juego.conectados).toHaveText([`${a}😀`, `${a} 2`, `${b}🇦🇷`, `${b} 2`]);
+  });
+
+  test('Con el juego abierto en dos pestañas del mismo celular, el nombre nuevo llega a la PC desde cualquiera', async ({ juego }) => {
+    const [celular] = await juego.conectarCon('Leandro');
+    const vieja = celular.page;
+    await vieja.getByRole('button', { name: 'Cambiar nombre' }).click();
+    await celular.entrar(); // otra pestaña, que se queda con la conexión
+    await vieja.getByLabel('¿Cómo te llamás?').fill('Martín');
+    await vieja.getByRole('button', { name: 'Guardar' }).click();
+    await expect(juego.conectados).toHaveText(['Martín']);
+    await expect(celular.page.locator('#status')).toContainText('Conectado como Martín');
+    await cambiarNombre(celular, 'Sofi');
+    await expect(juego.conectados).toHaveText(['Sofi']);
+  });
+});
+
+test.describe('Doble toque', () => {
+  // Toca dos veces en el mismo lugar, con 150 ms entre toques, y revisa que el segundo caiga en `abajo`.
+  // El reloj del celular está parado: los tiempos son exactos aunque la prueba corra lenta.
+  async function dobleToque({ page }, boton, abajo) {
+    const { x, y, width, height } = await page.getByRole('button', { name: boton }).boundingBox();
+    const tocar = async () => {
+      await page.mouse.down();
+      await page.clock.runFor(110); // sin sensores, menos de 75 ms es un tiro muy suave y no sale
+      await page.mouse.up();
+    };
+    await page.mouse.move(x + width / 2, y + height / 2);
+    await tocar();
+    await page.clock.runFor(150);
+    expect(await page.evaluate(([a, b]) => document.elementFromPoint(a, b).closest('button')?.id, [x + width / 2, y + height / 2])).toBe(abajo);
+    await tocar();
+    return tocar;
+  }
+
+  async function pararReloj({ page }) {
+    await page.clock.install();
+    await page.clock.pauseAt(await page.evaluate(() => Date.now()) + 1000);
+  }
+
+  for (const [width, height] of [[390, 664], [360, 640], [320, 568]]) {
+    test(`En un celular de ${width} × ${height}, tocar dos veces "Cancelar" no termina la partida`, async ({ juego }) => {
+      const { tiraAmarillo, otro } = await porTurnos(juego);
+      await otro.page.setViewportSize({ width, height });
+      await tiraAmarillo.tirar(AMARILLO);
+      await otro.page.evaluate(sinSensores);
+      await tiraAmarillo.salir();
+      await expect(otro.terminarPartida).toBeVisible();
+      await pararReloj(otro);
+      await otro.page.getByRole('button', { name: 'Cambiar nombre' }).click();
+      const tocar = await dobleToque(otro, 'Cancelar', 'end');
+      await otro.page.waitForTimeout(300);
+      await expect(juego.turno).toContainText('Esperando que vuelva');
+      await otro.page.clock.runFor(600); // un toque aparte sí la termina
+      await tocar();
+      await juego.eligiendoModo();
+    });
+  }
+
+  test('En un celular de 320 × 568 sin sensores, tocar dos veces "Guardar" no gasta un tiro', async ({ juego }) => {
+    const { tiraAmarillo } = await porTurnos(juego);
+    await tiraAmarillo.page.setViewportSize({ width: 320, height: 568 });
+    await tiraAmarillo.page.evaluate(sinSensores);
+    await pararReloj(tiraAmarillo);
+    await tiraAmarillo.page.getByRole('button', { name: 'Cambiar nombre' }).click();
+    const tocar = await dobleToque(tiraAmarillo, 'Guardar', 'throw');
+    await tiraAmarillo.page.waitForTimeout(300);
+    await expect(juego.turno).toContainText('tira el tejo amarillo');
+    await tiraAmarillo.page.clock.runFor(600); // un toque aparte sí tira
+    await tocar();
+    await expect(juego.turno).toContainText('tiró');
+  });
+});
+
+test.describe('Celular acostado', () => {
+  test('En 568 × 320, "Terminar partida" y "Cancelar" se ven enteros sin desplazar la pantalla', async ({ juego }) => {
+    const { tiraAmarillo, otro } = await porTurnos(juego, ['Maximiliano Giménez.', 'María de los Ángeles']);
+    await otro.page.setViewportSize({ width: 568, height: 320 });
+    await otro.page.evaluate(() => { document.getElementById('enable').hidden = false; }); // como en un iPhone
+    await tiraAmarillo.tirar(AMARILLO);
+    await tiraAmarillo.salir();
+    for (const nombre of ['Habilitar sensores', 'Terminar partida']) {
+      await expect(otro.page.getByRole('button', { name: nombre })).toBeInViewport({ ratio: 1 });
+    }
+    await otro.page.getByRole('button', { name: 'Cambiar nombre' }).click();
+    for (const nombre of ['Guardar', 'Cancelar']) {
+      await expect(otro.page.getByRole('button', { name: nombre })).toBeInViewport({ ratio: 1 });
+    }
   });
 });
 
