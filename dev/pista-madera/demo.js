@@ -30,7 +30,7 @@ function stage() {
 
 addEventListener('DOMContentLoaded', () => {
   const bar = document.createElement('div');
-  bar.style.cssText = 'position:fixed;top:12px;left:12px;display:flex;flex-direction:column;gap:6px;z-index:1';
+  bar.style.cssText = 'position:fixed;top:12px;right:12px;display:flex;flex-direction:column;gap:6px;z-index:1';
   const add = (text, onclick) => {
     const button = document.createElement('button');
     button.textContent = text;

@@ -1,12 +1,13 @@
 // ---- Dibujo ----
 // Este bloque reemplaza tal cual a la sección "Dibujo" de public/host.html.
+// La pista es más ancha que antes: ahí mismo, LANE pasa a { x0: 20, x1: 380, y0: 40, y1: 960 }.
 
 const WOOD = 'miel'; // tono de la madera
 const WOOD_TONES = {
   miel: ['#b67c38', '#ae7433', '#bd8440', '#a86f30', '#b87f3b'],
   clara: ['#d6a963', '#cfa05a', '#dcb06c', '#c99a54', '#d8ab67'],
 };
-const PLANK_W = 20, BORDER = 18; // ancho de cada tira y del borde verde, en unidades del canvas
+const PLANK_W = 20, BORDER = 10; // ancho de cada tira y del borde verde, en unidades del canvas
 
 // Números "al azar" que salen siempre iguales: la madera y el pasto no cambian al recargar.
 const seeded = (seed) => () => (seed = (seed * 16807) % 2147483647) / 2147483647;
@@ -52,8 +53,8 @@ function drawCourt() {
   // Borde verde, con sombra sobre el pasto.
   c.save();
   c.shadowColor = '#000a';
-  c.shadowBlur = 16;
-  c.shadowOffsetY = 5;
+  c.shadowBlur = 10; // entra en los 10 que quedan hasta el borde del canvas
+  c.shadowOffsetY = 4;
   c.fillStyle = '#0f6b3c';
   c.beginPath(); c.roundRect(LANE.x0 - BORDER, LANE.y0 - BORDER, w + 2 * BORDER, h + 2 * BORDER, 10); c.fill();
   c.restore();

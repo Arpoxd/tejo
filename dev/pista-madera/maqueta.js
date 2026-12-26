@@ -22,6 +22,8 @@ function page(query) {
     let drawing = read('dibujo.js');
     if (query.get('madera') === 'clara') drawing = drawing.replace("const WOOD = 'miel'", "const WOOD = 'clara'");
     swap('// ---- Dibujo ----', '// ---- Panel ----', drawing);
+    // Pista más ancha: 360 en vez de 320. El largo, la salida y el tiro quedan igual.
+    swap('const LANE =', 'const ZONE_Y', 'const LANE = { x0: 20, x1: 380, y0: 40, y1: 960 };\n');
   }
   return html;
 }
